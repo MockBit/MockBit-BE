@@ -1,86 +1,75 @@
 package com.example.mockbit.common.infrastructure.kafka;
 
 import com.example.mockbit.account.application.BtcService;
-import com.example.mockbit.common.exception.MockBitException;
-import com.example.mockbit.common.exception.MockbitErrorCode;
-import com.example.mockbit.common.infrastructure.redis.RedisService;
-import com.example.mockbit.order.application.OrderResultService;
+import com.example.mockbit.common.infrastructure.redis.BtcPriceStore;
+import com.example.mockbit.order.application.LimitOrderMatchingService;
 import com.example.mockbit.order.domain.Order;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
 
 @Service
 @Slf4j
 @RequiredArgsConstructor
 public class KafkaConsumerService {
 
-    private final RedisService redisService;
-    private final OrderResultService orderResultService;
+    private final BtcPriceStore btcPriceStore;
     private final BtcService btcService;
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final LimitOrderMatchingService limitOrderMatchingService;
+    private final ObjectMapper objectMapper;
 
-    @Value("${spring.data.redis.current-price-key}")
-    private String currentPriceKey;
-
-    private final Map<String, List<Order>> priceOrderMap = new HashMap<>();
-
+    /**
+     * 시세 한 건을 받아 현재가 저장 → 수익률 전송·청산 → 지정가 체결 순으로 처리한다.
+     * 한 사용자나 한 주문의 실패가 나머지 처리를 막지 않는다.
+     */
     @KafkaListener(topics = "${spring.kafka.topic.btc-price}", groupId = "${spring.kafka.consumer.group-id}")
     public void consumeBtcPrice(String currentBtcPrice) {
-        // log.info("Consumed message from Kafka: {}", message);
+        BigDecimal btcPrice;
+        try {
+            btcPrice = new BigDecimal(currentBtcPrice.trim());
+        } catch (NumberFormatException e) {
+            log.error("시세 메시지를 숫자로 읽을 수 없습니다. - Message: {}", currentBtcPrice);
+            return;
+        }
 
         try {
-            redisService.saveData(currentPriceKey, currentBtcPrice);
-            BigDecimal btcPrice = new BigDecimal(currentBtcPrice);
-
-            List<Long> userIds = btcService.getAllUserIdsWithBtc();
-            for (Long userId : userIds) {
-                btcService.updateProfitAndCheckLiquidation(userId, btcPrice);
-            }
-
-            List<Order> matchedOrders = priceOrderMap.getOrDefault(currentBtcPrice, new ArrayList<>());
-            for (Order order : matchedOrders) {
-                orderResultService.processSingleOrder(order);
-                priceOrderMap.get(currentBtcPrice).remove(order);
-                String redisUserOrderKey = String.format("Orders:%s", order.getUserId());
-                String redisOrderDetailKey = String.format("Order_Detail:%s", order.getId());
-                redisService.removeListData(redisUserOrderKey, order.getId());
-                redisService.deleteData(redisOrderDetailKey);
-            }
+            btcPriceStore.save(btcPrice);
+            updatePositions(btcPrice);
+            limitOrderMatchingService.matchAndFill(btcPrice);
         } catch (Exception e) {
-            throw new MockBitException(MockbitErrorCode.ORDER_ERROR, e);
+            log.error("시세 처리 중 오류가 발생했습니다. - Price: {}, Error: {}", btcPrice.toPlainString(), e.getMessage(), e);
         }
     }
 
     @KafkaListener(topics = "${spring.kafka.topic.create-limit-order}", groupId = "${spring.kafka.consumer.group-id}")
     public void consumeLimitOrders(String message) {
         try {
-            Order order = objectMapper.readValue(message, Order.class);
-            priceOrderMap.computeIfAbsent(order.getPrice(), k -> new ArrayList<>()).add(order);
+            limitOrderMatchingService.register(objectMapper.readValue(message, Order.class));
         } catch (Exception e) {
-            throw new MockBitException(MockbitErrorCode.ORDER_ERROR);
+            log.error("지정가 주문 메시지를 처리하지 못했습니다. - Message: {}, Error: {}", message, e.getMessage());
         }
     }
 
     @KafkaListener(topics = "${spring.kafka.topic.cancel-limit-order}", groupId = "${spring.kafka.consumer.group-id}")
     public void consumeCancelOrder(String message) {
         try {
-            Order order = objectMapper.readValue(message, Order.class);
-            List<Order> orders = priceOrderMap.get(order.getPrice());
-            if (orders != null) {
-                orders.removeIf(o -> o.getId().equals(order.getId()));
-            }
+            limitOrderMatchingService.unregister(objectMapper.readValue(message, Order.class).getId());
         } catch (Exception e) {
-            throw new MockBitException(MockbitErrorCode.ORDER_ERROR, e);
+            log.error("지정가 주문 취소 메시지를 처리하지 못했습니다. - Message: {}, Error: {}", message, e.getMessage());
+        }
+    }
+
+    private void updatePositions(BigDecimal btcPrice) {
+        for (Long userId : btcService.getAllUserIdsWithBtc()) {
+            try {
+                btcService.updateProfitAndCheckLiquidation(userId, btcPrice);
+            } catch (Exception e) {
+                log.error("포지션 갱신에 실패했습니다. - User: {}, Error: {}", userId, e.getMessage());
+            }
         }
     }
 }

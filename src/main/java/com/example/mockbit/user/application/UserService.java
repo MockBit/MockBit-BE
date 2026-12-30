@@ -51,12 +51,13 @@ public class UserService {
         }
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public String login(UserLoginAppRequest request) {
         User user = getUserByUserid(new Userid(request.userid()));
         if (user.isPasswordMismatch(request.password())) {
             throw new MockBitException(MockbitErrorCode.ID_PASSWORD_INVALID);
         }
+        user.upgradePasswordHashIfLegacy(request.password());
 
         Map<String, Object> payload = new HashMap<>();
         payload.put("sub", user.getId());
@@ -100,14 +101,7 @@ public class UserService {
     }
 
     public boolean isLoggedIn(String token, Long userId) {
-        if (token == null || token.isBlank() || userId == null) {
-            return false;
-        }
-        try {
-            return true;
-        } catch (AuthenticationException e) {
-            return false;
-        }
+        return token != null && !token.isBlank() && userId != null;
     }
 
     private User getUserByUserid(Userid userid) {

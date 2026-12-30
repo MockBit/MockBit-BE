@@ -49,8 +49,22 @@ public enum MockbitErrorCode {
     BTC_NOT_FOUND("존재하지 않는 BTC 계좌입니다."),
     NOT_EXISTS_CURRENT_PRICE("현재 가격을 가져오는데 실패했습니다."),
     INVALID_ORDER_TYPE("올바르지 않은 주문 종류입니다."),
+    INVALID_ORDER_VALUE("주문 값이 올바르지 않습니다."),
     USER_ID_NOT_EQUALS_ORDER("해당 사용자 외에는 주문을 설정할 수 없습니다."),
-    ALREADY_IN_POSITION("교차 포지션 진입은 불가능합니다.")
+    ALREADY_IN_POSITION("교차 포지션 진입은 불가능합니다."),
+    BTC_LOCKED_IN_ORDERS("미체결 매도 주문에 묶인 수량을 빼면 판매 가능 수량이 부족합니다."),
+    NO_POSITION("보유 중인 포지션이 없습니다."),
+    INVALID_TP_SL("%s"),
+
+    /* Recharge */
+    RECHARGE_LIMIT_EXCEEDED("오늘 충전 가능 횟수를 모두 사용했습니다."),
+
+    /* Leaderboard */
+    INVALID_LEADERBOARD_CONDITION("올바르지 않은 순위 조회 조건입니다."),
+
+    /* Trade History */
+    INVALID_PAGE_REQUEST("올바르지 않은 페이지 요청입니다."),
+    INVALID_STATS_CONDITION("올바르지 않은 통계 조회 조건입니다.")
     ;
 
     private final String message;

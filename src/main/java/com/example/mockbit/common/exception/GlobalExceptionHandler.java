@@ -11,7 +11,6 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
-import javax.naming.AuthenticationException;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.util.stream.Collectors;
@@ -29,7 +28,7 @@ public class GlobalExceptionHandler {
             """;
 
     @ExceptionHandler(AuthenticationException.class)
-    public ResponseEntity<ErrorResponse> authenticationException(HttpServletRequest req, com.example.mockbit.common.exception.AuthenticationException e) {
+    public ResponseEntity<ErrorResponse> authenticationException(HttpServletRequest req, AuthenticationException e) {
         log.warn(LOG_FORMAT, req.getMethod(), req.getRequestURI(), getRequestBody(req), e.getMessage(), e);
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                 .body(ErrorResponse.of(e.getErrorCode()));
@@ -52,6 +51,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ErrorResponse> httpMessageNotReadableException(HttpMessageNotReadableException e) {
         log.warn(e.getMessage(), e);
+        // 요청 record 생성자에서 던진 검증 예외는 그 에러 코드를 그대로 돌려준다.
+        if (e.getMostSpecificCause() instanceof MockBitException mockBitException) {
+            return ResponseEntity.badRequest()
+                    .body(ErrorResponse.of(mockBitException.getErrorCode(), mockBitException.getMessage()));
+        }
         return ResponseEntity.badRequest()
                 .body(ErrorResponse.of(MockbitErrorCode.REQUEST_NOT_READABLE));
     }

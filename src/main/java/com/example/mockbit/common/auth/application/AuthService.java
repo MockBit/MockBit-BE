@@ -3,8 +3,6 @@ package com.example.mockbit.common.auth.application;
 import com.example.mockbit.common.auth.TokenProvider;
 import com.example.mockbit.common.exception.AuthenticationException;
 import com.example.mockbit.common.exception.MockbitErrorCode;
-import com.example.mockbit.order.application.OrderResultService;
-import com.example.mockbit.order.application.OrderService;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
@@ -18,13 +16,9 @@ public class AuthService {
     private static final String CLAIM_SUB = "sub";
 
     private final TokenProvider tokenProvider;
-    private final OrderService orderService;
-    private final OrderResultService orderResultService;
 
-    public AuthService(TokenProvider tokenProvider, OrderService orderService, OrderResultService orderResultService) {
+    public AuthService(TokenProvider tokenProvider) {
         this.tokenProvider = tokenProvider;
-        this.orderService = orderService;
-        this.orderResultService = orderResultService;
     }
 
     public String createUserToken(Long userId) {

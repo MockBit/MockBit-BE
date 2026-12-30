@@ -55,8 +55,12 @@ public class UpbitWebSocketHandler extends TextWebSocketHandler {
 
             ObjectMapper objectMapper = new ObjectMapper();
             JsonNode jsonNode = objectMapper.readTree(json);
-            double tradePrice = jsonNode.get("trade_price").asDouble();
-            kafkaProducerService.sendMessage(topic, priceKey, String.valueOf(tradePrice));
+            JsonNode tradePriceNode = jsonNode.get("trade_price");
+            if (tradePriceNode == null || !tradePriceNode.isNumber()) {
+                return;
+            }
+            String tradePrice = tradePriceNode.decimalValue().stripTrailingZeros().toPlainString();
+            kafkaProducerService.sendMessage(topic, priceKey, tradePrice);
         } catch (Exception e) {
             log.error("Error processing binary message: " + e.getMessage());
         }

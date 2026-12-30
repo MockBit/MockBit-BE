@@ -2,15 +2,19 @@ package com.example.mockbit.order.application;
 
 import com.example.mockbit.account.application.AccountService;
 import com.example.mockbit.account.application.BtcService;
+import com.example.mockbit.account.application.TradingLock;
+import com.example.mockbit.account.domain.Btc;
+import com.example.mockbit.account.domain.ClosedPosition;
 import com.example.mockbit.common.exception.MockBitException;
 import com.example.mockbit.common.exception.MockbitErrorCode;
-import com.example.mockbit.common.infrastructure.redis.RedisService;
+import com.example.mockbit.common.infrastructure.redis.BtcPriceStore;
 import com.example.mockbit.order.application.request.BuyMarketOrderAppRequest;
 import com.example.mockbit.order.application.request.SellMarketOrderAppRequest;
 import com.example.mockbit.order.application.response.BuyMarketOrderAppResponse;
 import com.example.mockbit.order.application.response.SellMarketOrderAppResponse;
 import com.example.mockbit.order.domain.Order;
 import com.example.mockbit.order.domain.OrderResult;
+import com.example.mockbit.order.domain.repository.LimitOrderRepository;
 import com.example.mockbit.order.domain.repository.OrderResultRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -19,6 +23,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 
 @Service
@@ -27,52 +32,100 @@ import java.time.Instant;
 public class OrderResultService {
 
     private final OrderResultRepository orderResultRepository;
-    private final RedisService redisService;
+    private final LimitOrderRepository limitOrderRepository;
+    private final PendingSellOrders pendingSellOrders;
     private final AccountService accountService;
     private final BtcService btcService;
+    private final TradingLock tradingLock;
+    private final TradeNotifier tradeNotifier;
+    private final BtcPriceStore btcPriceStore;
 
-    private final static String CURRENT_PRICE_KEY = "current-btc-price";
-
+    /**
+     * 지정가 주문 한 건을 주문 가격에 체결한다.
+     * 잔고·포지션 변경, 미체결 주문 삭제, 체결 기록이 한 트랜잭션이라 실패하면 주문은 그대로 남는다.
+     *
+     * @return 체결했으면 true, 이미 취소·체결된 주문이라 할 일이 없으면 false
+     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void processSingleOrder(Order order) {
-        OrderResult orderResult = OrderResult.fromOrder(order);
-        try {
-            accountService.completeOrder(orderResult);
-            orderResultRepository.save(orderResult);
-            log.info("지정가 주문이 채결되었습니다. - User: {}, Price: {}", order.getUserId(), order.getPrice());
-        } catch (Exception e) {
-            accountService.cancelOrder(order.getUserId(), new BigDecimal(order.getOrderPrice()));
-            log.error("지정가 주문을 채결하는데 실패하였습니다. - User: {}, Price: {}, Error: {}", order.getUserId(), order.getPrice(), e.getMessage());
-            throw new MockBitException(MockbitErrorCode.MARKET_ORDER_ERROR, e);
+    public boolean fillLimitOrder(Order order) {
+        Long userId = order.getUserId();
+        tradingLock.acquire(userId);
+        // 취소도 같은 잠금을 잡으므로, 지금 남아 있는 주문은 이 트랜잭션이 끝날 때까지 남아 있다.
+        if (limitOrderRepository.findById(order.getId()).isEmpty()) {
+            return false;
         }
+
+        OrderResult orderResult = OrderResult.fromOrder(order);
+        String message;
+        if (order.isBuy()) {
+            BigDecimal filledBtc = accountService.openReservedPosition(
+                    userId, order.getMargin(), order.getLimitPrice(), order.getLeverage(), order.getPosition());
+            orderResult.recordOpen(OrderResult.LIMIT, filledBtc, order.getMargin());
+            message = "지정가 매수 주문이 체결되었습니다.";
+        } else if (order.isSell()) {
+            ClosedPosition closed = accountService.closePosition(
+                    userId, order.getSellAmount(), order.getLimitPrice(), order.getPosition());
+            orderResult.recordClose(OrderResult.LIMIT, closed);
+            btcService.notifyIfPositionClosed(userId);
+            message = "지정가 매도 주문이 체결되었습니다.";
+        } else {
+            throw new MockBitException(MockbitErrorCode.INVALID_ORDER_TYPE);
+        }
+
+        if (!limitOrderRepository.delete(order)) {
+            throw new IllegalStateException("체결한 지정가 주문을 미체결 목록에서 지우지 못했습니다. - Order: " + order.getId());
+        }
+        orderResultRepository.save(orderResult);
+        tradeNotifier.notifyAfterCommit(userId, TradeNotifier.LIMIT_FILLED, message, orderResult);
+        log.info("지정가 주문이 채결되었습니다. - User: {}, Price: {}", userId, order.getPrice());
+        return true;
+    }
+
+    /**
+     * 체결할 수 없게 된 지정가 주문을 지우고, 매수 주문이면 미리 차감한 증거금을 돌려준다.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void rejectLimitOrder(Order order, String reason) {
+        Long userId = order.getUserId();
+        tradingLock.acquire(userId);
+        if (!limitOrderRepository.delete(order)) {
+            return;
+        }
+        if (order.isBuy()) {
+            accountService.releaseMargin(userId, order.getMargin());
+        }
+        tradeNotifier.notifyAfterCommit(userId, TradeNotifier.LIMIT_REJECTED,
+                "지정가 주문을 체결할 수 없어 취소했습니다. (" + reason + ")", null);
     }
 
     @Transactional
     public BuyMarketOrderAppResponse executeBuyMarketOrder(Long userId, BuyMarketOrderAppRequest request) {
-        if (!accountService.getAccountByUserId(userId).isBalanceEnough(new BigDecimal(request.orderPrice()))) {
-            throw new MockBitException(MockbitErrorCode.NOT_ENOUGH_BALANCE);
-        }
+        BigDecimal margin = OrderValidator.positiveAmount(request.orderPrice());
+        int leverage = OrderValidator.leverage(request.leverage());
+        String position = OrderValidator.position(request.position());
+        String sellOrBuy = OrderValidator.side(request.sellOrBuy(), Order.BUY);
 
-        String currentBtcPrice = (String) redisService.getData(CURRENT_PRICE_KEY);
-        if (currentBtcPrice == null) {
-            throw new MockBitException(MockbitErrorCode.NOT_EXISTS_CURRENT_PRICE);
-        }
+        tradingLock.acquire(userId);
+        BigDecimal currentBtcPrice = btcPriceStore.getCurrentPrice();
 
         OrderResult orderResult = new OrderResult(
                 userId,
-                currentBtcPrice,
+                currentBtcPrice.toPlainString(),
                 String.valueOf(Instant.now()),
-                currentBtcPrice,
+                currentBtcPrice.toPlainString(),
                 request.orderPrice(),
-                request.leverage(),
-                request.position(),
-                request.sellOrBuy()
+                leverage,
+                position,
+                sellOrBuy
         );
 
         try {
+            BigDecimal filledBtc = accountService.buyAtMarket(userId, margin, currentBtcPrice, leverage, position);
+            orderResult.recordOpen(OrderResult.MARKET, filledBtc, margin);
             orderResultRepository.save(orderResult);
-            accountService.processMarketOrder(orderResult);
-            log.info("시장가 구매 주문이 채결되었습니다. - User: {}, Price: {}", userId, currentBtcPrice);
+            log.info("시장가 구매 주문이 채결되었습니다. - User: {}, Price: {}", userId, currentBtcPrice.toPlainString());
+        } catch (MockBitException e) {
+            throw e;
         } catch (Exception e) {
             throw new MockBitException(MockbitErrorCode.MARKET_ORDER_ERROR, e);
         }
@@ -80,50 +133,42 @@ public class OrderResultService {
         return BuyMarketOrderAppResponse.of(orderResult);
     }
 
+    /**
+     * 시장가 매도. 미체결 지정가 매도 주문에 묶인 수량은 팔 수 없다.
+     */
     @Transactional
     public SellMarketOrderAppResponse executeSellMarketOrder(Long userId, SellMarketOrderAppRequest request) {
-        if (!btcService.getBtcByUserId(userId).isBtcEnough(new BigDecimal(request.btcAmount()))) {
-            throw new MockBitException(MockbitErrorCode.NOT_ENOUGH_BTC);
-        }
+        BigDecimal btcAmount = OrderValidator.positiveAmount(request.btcAmount());
+        String sellOrBuy = OrderValidator.side(request.sellOrBuy(), Order.SELL);
 
-        String currentBtcPrice = (String) redisService.getData(CURRENT_PRICE_KEY);
-        if (currentBtcPrice == null) {
-            throw new MockBitException(MockbitErrorCode.NOT_EXISTS_CURRENT_PRICE);
-        }
+        Btc btc = tradingLock.acquire(userId).btc();
+        pendingSellOrders.validateSellable(userId, btc, btcAmount);
 
-        String orderPrice = convertBtcToKRW(request.btcAmount());
+        BigDecimal currentBtcPrice = btcPriceStore.getCurrentPrice();
 
         OrderResult orderResult = new OrderResult(
                 userId,
-                currentBtcPrice,
+                currentBtcPrice.toPlainString(),
                 String.valueOf(Instant.now()),
-                currentBtcPrice,
-                orderPrice,
+                currentBtcPrice.toPlainString(),
+                btcAmount.multiply(currentBtcPrice).setScale(0, RoundingMode.HALF_UP).toPlainString(),
                 0,
-                request.position(),
-                request.sellOrBuy()
+                btc.getPosition(),
+                sellOrBuy
         );
 
         try {
+            ClosedPosition closed = accountService.closePosition(userId, btcAmount, currentBtcPrice, null);
+            orderResult.recordClose(OrderResult.MARKET, closed);
             orderResultRepository.save(orderResult);
-            accountService.processMarketOrder(orderResult);
-            log.info("시장가 판매 주문이 채결되었습니다. - User: {}, Price: {}", userId, currentBtcPrice);
+            btcService.notifyIfPositionClosed(userId);
+            log.info("시장가 판매 주문이 채결되었습니다. - User: {}, Price: {}", userId, currentBtcPrice.toPlainString());
+        } catch (MockBitException e) {
+            throw e;
         } catch (Exception e) {
             throw new MockBitException(MockbitErrorCode.MARKET_ORDER_ERROR, e);
         }
 
         return SellMarketOrderAppResponse.of(orderResult);
-    }
-
-    public String convertBtcToKRW(String btcAmount) {
-        BigDecimal btc = new BigDecimal(btcAmount);
-
-        BigDecimal currentBtcPrice = (BigDecimal) redisService.getData(CURRENT_PRICE_KEY);
-        if (currentBtcPrice == null) {
-            throw new MockBitException(MockbitErrorCode.NOT_EXISTS_CURRENT_PRICE);
-        }
-        BigDecimal convertedKRW = currentBtcPrice.multiply(btc);
-
-        return String.valueOf(convertedKRW);
     }
 }

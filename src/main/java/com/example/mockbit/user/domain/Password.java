@@ -7,6 +7,7 @@ import lombok.AccessLevel;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -25,7 +26,10 @@ public class Password {
     private static final Pattern PASSWORD_PATTERN = Pattern.compile(
             "^(?=.*[a-zA-Z])(?=.*\\d)(?=.*[!@#$%^&*()_+\\-=]).{" + PASSWORD_MIN_NAME_LENGTH + "," + PASSWORD_MAX_NAME_LENGTH + "}$"
     );
-    private static final String HASH_ALGORITHM = "SHA-256";
+    /** 예전 저장 방식(솔트 없는 SHA-256). 예전에 가입한 사용자의 로그인 확인에만 쓴다. */
+    private static final String LEGACY_HASH_ALGORITHM = "SHA-256";
+    private static final String BCRYPT_PREFIX = "$2";
+    private static final BCryptPasswordEncoder ENCODER = new BCryptPasswordEncoder();
 
     private String value;
 
@@ -49,9 +53,28 @@ public class Password {
         }
     }
 
+    private Password(String encodedValue, boolean encoded) {
+        this.value = encodedValue;
+    }
+
+    /**
+     * 이미 확인된 비밀번호를 지금의 방식(BCrypt)으로 다시 해시한다. 가입 당시 규칙으로 만든 비밀번호라 형식은 다시 검사하지 않는다.
+     */
+    public static Password rehash(String rawPassword) {
+        return new Password(ENCODER.encode(rawPassword), true);
+    }
+
     private String encode(String rawPassword) {
+        return ENCODER.encode(rawPassword);
+    }
+
+    public boolean isLegacyHash() {
+        return value == null || !value.startsWith(BCRYPT_PREFIX);
+    }
+
+    private String legacyEncode(String rawPassword) {
         try {
-            MessageDigest digest = MessageDigest.getInstance(HASH_ALGORITHM);
+            MessageDigest digest = MessageDigest.getInstance(LEGACY_HASH_ALGORITHM);
             byte[] hashedPassword = digest.digest(rawPassword.getBytes());
             return Base64.getEncoder().encodeToString(hashedPassword);
         } catch (NoSuchAlgorithmException e) {
@@ -60,7 +83,9 @@ public class Password {
     }
 
     public boolean matches(String rawPassword) {
-        String hashedPassword = encode(rawPassword);
-        return value.equals(hashedPassword);
+        if (isLegacyHash()) {
+            return value != null && value.equals(legacyEncode(rawPassword));
+        }
+        return ENCODER.matches(rawPassword, value);
     }
 }
