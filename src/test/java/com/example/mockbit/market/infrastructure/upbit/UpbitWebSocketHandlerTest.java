@@ -1,7 +1,7 @@
-package com.example.mockbit.common.websocket;
+package com.example.mockbit.market.infrastructure.upbit;
 
-import com.example.mockbit.common.infrastructure.kafka.KafkaProducerService;
-import com.example.mockbit.common.infrastructure.websocket.UpbitWebSocketHandler;
+import com.example.mockbit.market.RecordingMarketDataListener;
+import com.example.mockbit.market.application.MarketDataPublisher;
 import com.example.mockbit.market.domain.Market;
 import com.example.mockbit.support.MutableClock;
 import org.junit.jupiter.api.BeforeEach;
@@ -10,7 +10,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.socket.BinaryMessage;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
@@ -20,23 +19,19 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 
 @ExtendWith(MockitoExtension.class)
 class UpbitWebSocketHandlerTest {
 
-    private static final String TOPIC = "mockbit";
-
-    @Mock
-    private KafkaProducerService kafkaProducerService;
+    private final RecordingMarketDataListener received = new RecordingMarketDataListener();
 
     @Mock
     private WebSocketSession session;
@@ -47,8 +42,7 @@ class UpbitWebSocketHandlerTest {
 
     @BeforeEach
     void setUp() {
-        handler = new UpbitWebSocketHandler(kafkaProducerService, clock);
-        ReflectionTestUtils.setField(handler, "priceTopic", TOPIC);
+        handler = new UpbitWebSocketHandler(new MarketDataPublisher(List.of(received)), clock);
     }
 
     private void receive(String json) throws Exception {
@@ -56,32 +50,59 @@ class UpbitWebSocketHandlerTest {
     }
 
     @Test
-    void 연결되면_모든_거래_종목의_체결가를_구독한다() throws Exception {
+    void 연결되면_모든_거래_종목의_현재가와_체결과_호가를_구독한다() throws Exception {
         handler.afterConnectionEstablished(session);
 
         ArgumentCaptor<TextMessage> sent = ArgumentCaptor.forClass(TextMessage.class);
         verify(session).sendMessage(sent.capture());
         String payload = sent.getValue().getPayload();
-        assertThat(payload).contains("\"type\":\"ticker\"");
+        assertThat(payload)
+                .contains("\"type\":\"ticker\"")
+                .contains("\"type\":\"trade\"")
+                .contains("\"type\":\"orderbook\"");
         for (Market market : Market.values()) {
-            assertThat(payload).contains("\"" + market.getUpbitCode() + "\"");
+            assertThat(payload).contains("\"" + UpbitMarketCode.of(market) + "\"");
         }
     }
 
     @Test
-    void 체결가는_종목_기호를_키로_시세_토픽에_올린다() throws Exception {
+    void 받은_현재가를_종목과_함께_넘긴다() throws Exception {
         receive("{\"type\":\"ticker\",\"code\":\"KRW-BTC\",\"trade_price\":1.45123E8}");
 
-        verify(kafkaProducerService).sendMessage(TOPIC, "BTC", "145123000");
+        assertThat(received.tickers).hasSize(1);
+        assertThat(received.tickers.get(0).market()).isEqualTo(Market.BTC);
+        assertThat(received.tickers.get(0).price().toPlainString()).isEqualTo("145123000");
     }
 
     @Test
-    void 거래하지_않는_종목이나_가격이_없는_메시지는_올리지_않는다() throws Exception {
+    void 받은_체결과_호가도_넘긴다() throws Exception {
+        receive("{\"type\":\"trade\",\"code\":\"KRW-BTC\",\"trade_price\":66831000,\"trade_volume\":0.00128997,"
+                + "\"ask_bid\":\"BID\",\"trade_timestamp\":1798810072864,\"stream_type\":\"REALTIME\"}");
+        receive("{\"type\":\"orderbook\",\"code\":\"KRW-BTC\",\"timestamp\":1798810077002,\"orderbook_units\":["
+                + "{\"ask_price\":66875000,\"bid_price\":66831000,\"ask_size\":0.15,\"bid_size\":0.02}]}");
+
+        assertThat(received.trades).hasSize(1);
+        assertThat(received.orderBooks).hasSize(1);
+        assertThat(received.tickers).isEmpty();
+    }
+
+    @Test
+    void 읽을_수_없는_메시지를_받아도_연결은_그대로다() throws Exception {
+        connect();
+
+        receive("이건 JSON이 아니다");
+
+        assertThat(received.isEmpty()).isTrue();
+        assertThat(handler.isConnected()).isTrue();
+    }
+
+    @Test
+    void 거래하지_않는_종목이나_가격이_없는_메시지는_넘기지_않는다() throws Exception {
         receive("{\"type\":\"ticker\",\"code\":\"KRW-NOPE\",\"trade_price\":100}");
         receive("{\"type\":\"ticker\",\"code\":\"KRW-BTC\"}");
         receive("{\"status\":\"UP\"}");
 
-        verifyNoInteractions(kafkaProducerService);
+        assertThat(received.isEmpty()).isTrue();
     }
 
     private void connect() {
@@ -93,7 +114,7 @@ class UpbitWebSocketHandlerTest {
     void 연결되기_전에는_연결돼_있지_않다() {
         assertThat(handler.isConnected()).isFalse();
         assertThat(handler.silentFor()).isEqualTo(Duration.ZERO);
-        assertThat(handler.requestCurrentPrices()).isFalse();
+        assertThat(handler.resubscribe()).isFalse();
     }
 
     @Test
@@ -120,10 +141,10 @@ class UpbitWebSocketHandlerTest {
     }
 
     @Test
-    void 현재가를_다시_요청하면_구독_메시지를_다시_보낸다() throws Exception {
+    void 다시_구독하면_구독_메시지를_다시_보낸다() throws Exception {
         connect();
 
-        assertThat(handler.requestCurrentPrices()).isTrue();
+        assertThat(handler.resubscribe()).isTrue();
 
         ArgumentCaptor<TextMessage> sent = ArgumentCaptor.forClass(TextMessage.class);
         verify(session, times(2)).sendMessage(sent.capture());
@@ -131,11 +152,11 @@ class UpbitWebSocketHandlerTest {
     }
 
     @Test
-    void 현재가를_다시_요청하지_못하면_그_연결을_닫는다() throws Exception {
+    void 다시_구독하지_못하면_그_연결을_닫는다() throws Exception {
         connect();
         doThrow(new IOException("broken pipe")).when(session).sendMessage(any());
 
-        assertThat(handler.requestCurrentPrices()).isFalse();
+        assertThat(handler.resubscribe()).isFalse();
 
         verify(session).close(CloseStatus.GOING_AWAY);
         assertThat(handler.isConnected()).isFalse();
@@ -198,6 +219,5 @@ class UpbitWebSocketHandlerTest {
         assertThat(handler.isConnected()).isFalse();
         handler.disconnect();
         verify(session, times(1)).close(any());
-        verify(kafkaProducerService, never()).sendMessage(any(), any(), any());
     }
 }

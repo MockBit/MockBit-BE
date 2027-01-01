@@ -1,4 +1,4 @@
-package com.example.mockbit.common.infrastructure.websocket;
+package com.example.mockbit.market.infrastructure.upbit;
 
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -19,19 +19,20 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 업비트 시세 연결을 맺고, 끊기거나 멈추면 다시 잇는다.
+ * 업비트 시세(현재가·체결·호가) 연결을 맺고, 끊기거나 멈추면 다시 잇는다.
  * <p>
  * 시세가 멈추면 현재가가 옛 값에 머물러 청산·익절·손절·지정가 체결이 모두 서 버린다. 그래서 짧은 간격으로 연결을 살핀다.
  * <ul>
  *   <li>연결이 없으면 다시 연결한다. 실패하면 간격을 늘려 가며(최대 MAX_RETRY_DELAY) 될 때까지 되풀이한다.</li>
- *   <li>연결돼 있으면 REFRESH_INTERVAL마다 현재가를 다시 요청한다. 거래가 뜸해도 현재가가 새것으로 유지된다.</li>
+ *   <li>연결돼 있으면 REFRESH_INTERVAL마다 구독을 다시 요청한다. 거래가 뜸해도 현재가가 새것으로 유지된다.</li>
  *   <li>연결돼 있는데 STALL_TIMEOUT 동안 아무것도 오지 않으면 죽은 연결로 보고 닫은 뒤 다시 연결한다.
  *       (통신이 조용히 끊기면 닫혔다는 알림조차 오지 않는다.)</li>
  * </ul>
  */
 @Slf4j
 @Component
-public class UpbitPriceFeed {
+@UpbitSource
+public class UpbitMarketFeed {
 
     static final Duration WATCH_INTERVAL = Duration.ofSeconds(2);
     static final Duration REFRESH_INTERVAL = Duration.ofSeconds(10);
@@ -44,7 +45,7 @@ public class UpbitPriceFeed {
     private final Clock clock;
     private final String url;
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
-        Thread thread = new Thread(runnable, "upbit-price-feed");
+        Thread thread = new Thread(runnable, "upbit-market-feed");
         thread.setDaemon(true);
         return thread;
     });
@@ -57,15 +58,15 @@ public class UpbitPriceFeed {
     private int failedAttempts;
 
     @Autowired
-    public UpbitPriceFeed(
+    public UpbitMarketFeed(
             UpbitWebSocketHandler handler,
             Clock clock,
-            @Value("${mockbit.price-feed.url:wss://api.upbit.com/websocket/v1}") String url
+            @Value("${mockbit.market-data.upbit.websocket-url:wss://api.upbit.com/websocket/v1}") String url
     ) {
         this(handler, new StandardWebSocketClient(), clock, url);
     }
 
-    UpbitPriceFeed(UpbitWebSocketHandler handler, WebSocketClient client, Clock clock, String url) {
+    UpbitMarketFeed(UpbitWebSocketHandler handler, WebSocketClient client, Clock clock, String url) {
         this.handler = handler;
         this.client = client;
         this.clock = clock;
@@ -112,7 +113,7 @@ public class UpbitPriceFeed {
         }
         if (Duration.between(lastRefreshAt, now).compareTo(REFRESH_INTERVAL) >= 0) {
             lastRefreshAt = now;
-            handler.requestCurrentPrices();
+            handler.resubscribe();
         }
     }
 

@@ -44,6 +44,13 @@ public class GlobalExceptionHandler {
                 .body(ErrorResponse.of(e.getErrorCode(), e.getMessage()));
     }
 
+    @ExceptionHandler(ServiceUnavailableException.class)
+    public ResponseEntity<ErrorResponse> serviceUnavailableException(HttpServletRequest req, ServiceUnavailableException e) {
+        log.warn("{} {} - {}", req.getMethod(), req.getRequestURI(), e.getMessage());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(ErrorResponse.of(e.getErrorCode(), e.getMessage()));
+    }
+
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
     public ResponseEntity<ErrorResponse> noResourceException(HttpRequestMethodNotSupportedException e) {
         log.warn(e.getMessage(), e);

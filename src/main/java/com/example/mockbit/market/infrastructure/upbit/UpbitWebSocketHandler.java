@@ -1,12 +1,9 @@
-package com.example.mockbit.common.infrastructure.websocket;
+package com.example.mockbit.market.infrastructure.upbit;
 
-import com.example.mockbit.common.infrastructure.kafka.KafkaProducerService;
-import com.example.mockbit.market.domain.Market;
-import com.fasterxml.jackson.databind.JsonNode;
+import com.example.mockbit.market.application.MarketDataPublisher;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.BinaryMessage;
 import org.springframework.web.socket.CloseStatus;
@@ -20,27 +17,24 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 /**
- * 업비트에서 모든 거래 종목의 체결가를 받아 종목 기호를 키로 시세 토픽에 올린다.
- * 연결을 맺고 끊긴 연결을 다시 잇는 일은 UpbitPriceFeed가 한다. 여기서는 연결이 살아 있는지 알 수 있게
+ * 업비트에서 모든 거래 종목의 현재가·체결·호가를 한 연결로 받아 MarketDataPublisher에 넘긴다.
+ * 연결을 맺고 끊긴 연결을 다시 잇는 일은 UpbitMarketFeed가 한다. 여기서는 연결이 살아 있는지 알 수 있게
  * 지금의 연결과 마지막으로 무언가를 받은 시각만 기억한다.
  */
 @Component
+@UpbitSource
 @Slf4j
 @RequiredArgsConstructor
 public class UpbitWebSocketHandler extends TextWebSocketHandler {
 
-    private final KafkaProducerService kafkaProducerService;
+    private final MarketDataPublisher publisher;
     private final Clock clock;
     private final ObjectMapper objectMapper = new ObjectMapper();
-
-    @Value("${spring.kafka.topic.btc-price}")
-    private String priceTopic;
+    private final UpbitMessageParser parser = new UpbitMessageParser();
 
     private volatile WebSocketSession session;
     private volatile Instant lastReceivedAt;
@@ -73,17 +67,7 @@ public class UpbitWebSocketHandler extends TextWebSocketHandler {
     protected void handleBinaryMessage(WebSocketSession session, BinaryMessage message) {
         lastReceivedAt = clock.instant();
         try {
-            String json = StandardCharsets.UTF_8.decode(message.getPayload()).toString();
-            JsonNode ticker = objectMapper.readTree(json);
-
-            Optional<Market> market = Market.findByUpbitCode(ticker.path("code").asText());
-            JsonNode tradePriceNode = ticker.get("trade_price");
-            if (market.isEmpty() || tradePriceNode == null || !tradePriceNode.isNumber()) {
-                return;
-            }
-
-            String tradePrice = tradePriceNode.decimalValue().stripTrailingZeros().toPlainString();
-            kafkaProducerService.sendMessage(priceTopic, market.get().symbol(), tradePrice);
+            parser.read(StandardCharsets.UTF_8.decode(message.getPayload()).toString(), publisher);
         } catch (Exception e) {
             log.error("업비트 시세 메시지를 처리하지 못했습니다. - Error: {}", e.getMessage());
         }
@@ -96,7 +80,7 @@ public class UpbitWebSocketHandler extends TextWebSocketHandler {
     }
 
     /**
-     * 다시 잇는 일은 UpbitPriceFeed가 한다. 이 메서드는 웹소켓 입출력 스레드에서 불리므로 여기서 기다리거나 다시 연결하지 않는다.
+     * 다시 잇는 일은 UpbitMarketFeed가 한다. 이 메서드는 웹소켓 입출력 스레드에서 불리므로 여기서 기다리거나 다시 연결하지 않는다.
      */
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
@@ -123,12 +107,13 @@ public class UpbitWebSocketHandler extends TextWebSocketHandler {
     }
 
     /**
-     * 구독 요청을 다시 보낸다. 업비트는 그때마다 모든 구독 종목의 현재가를 한 번씩 다시 보내 준다.
+     * 구독 요청을 다시 보낸다. 업비트는 그때마다 모든 구독 종목의 현재가·호가를 한 번씩 다시 보내 준다(실시간 수신은 그대로 이어진다).
      * 그래서 거래가 뜸한 종목의 현재가도 새것으로 유지되고, 답이 오는지로 연결이 살아 있는지도 알 수 있다.
+     * 이때 함께 오는 마지막 체결 스냅샷은 이미 받은 체결이라 UpbitMessageParser가 버린다.
      *
      * @return 요청을 보냈으면 true. 연결이 없거나 보내지 못했으면 false이고, 보내지 못한 연결은 닫는다.
      */
-    public boolean requestCurrentPrices() {
+    public boolean resubscribe() {
         WebSocketSession current = session;
         if (current == null || !current.isOpen()) {
             return false;
@@ -137,7 +122,7 @@ public class UpbitWebSocketHandler extends TextWebSocketHandler {
             subscribe(current);
             return true;
         } catch (Exception e) {
-            log.warn("업비트에 현재가를 다시 요청하지 못했습니다. 연결을 닫습니다. - Error: {}", e.getMessage());
+            log.warn("업비트에 시세를 다시 요청하지 못했습니다. 연결을 닫습니다. - Error: {}", e.getMessage());
             close(current);
             return false;
         }
@@ -152,12 +137,14 @@ public class UpbitWebSocketHandler extends TextWebSocketHandler {
         }
     }
 
-    /** 모든 거래 종목의 체결가(ticker)를 구독하는 메시지 */
+    /** 모든 거래 종목의 현재가(ticker)·체결(trade)·호가(orderbook)를 한 번에 구독하는 메시지 */
     String subscribeMessage() throws Exception {
-        List<String> codes = Arrays.stream(Market.values()).map(Market::getUpbitCode).toList();
+        List<String> codes = UpbitMarketCode.all();
         return objectMapper.writeValueAsString(List.of(
                 Map.of("ticket", "UNIQUE_TICKET"),
-                Map.of("type", "ticker", "codes", codes)
+                Map.of("type", UpbitMessageParser.TICKER, "codes", codes),
+                Map.of("type", UpbitMessageParser.TRADE, "codes", codes),
+                Map.of("type", UpbitMessageParser.ORDER_BOOK, "codes", codes)
         ));
     }
 

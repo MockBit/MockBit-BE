@@ -33,8 +33,7 @@ public class TradingConfigController {
         return Arrays.stream(Market.values())
                 .map(market -> Map.of(
                         "symbol", market.symbol(),
-                        "name", market.getKoreanName(),
-                        "upbitCode", market.getUpbitCode()))
+                        "name", market.getKoreanName()))
                 .toList();
     }
 }

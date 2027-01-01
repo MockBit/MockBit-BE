@@ -10,20 +10,18 @@ import java.util.Optional;
 /**
  * 거래할 수 있는 종목. 종목을 늘릴 때는 여기에 한 줄을 더한다.
  * 상수 이름(BTC)이 API·DB·시세 메시지에서 쓰는 종목 기호다.
+ * 시세 공급처가 종목을 부르는 이름(업비트의 KRW-BTC 등)은 여기에 두지 않고 그 공급처의 구현이 안다.
  */
 @Getter
 public enum Market {
-    BTC("KRW-BTC", "비트코인");
+    BTC("비트코인");
 
     /** 요청에 종목이 없을 때 쓰는 종목. 종목 구분이 생기기 전에 만들어진 데이터도 이 종목이다. */
     public static final Market DEFAULT = BTC;
 
-    /** 업비트 시세를 구독할 때 쓰는 마켓 코드 */
-    private final String upbitCode;
     private final String koreanName;
 
-    Market(String upbitCode, String koreanName) {
-        this.upbitCode = upbitCode;
+    Market(String koreanName) {
         this.koreanName = koreanName;
     }
 
@@ -49,12 +47,6 @@ public enum Market {
         String trimmed = symbol.trim();
         return Arrays.stream(values())
                 .filter(market -> market.name().equalsIgnoreCase(trimmed))
-                .findFirst();
-    }
-
-    public static Optional<Market> findByUpbitCode(String upbitCode) {
-        return Arrays.stream(values())
-                .filter(market -> market.upbitCode.equalsIgnoreCase(upbitCode))
                 .findFirst();
     }
 }

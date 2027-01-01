@@ -1,12 +1,11 @@
-package com.example.mockbit.common.websocket;
+package com.example.mockbit.market.infrastructure.upbit;
 
-import com.example.mockbit.common.infrastructure.kafka.KafkaProducerService;
-import com.example.mockbit.common.infrastructure.websocket.UpbitPriceFeed;
-import com.example.mockbit.common.infrastructure.websocket.UpbitWebSocketHandler;
+import com.example.mockbit.market.RecordingMarketDataListener;
+import com.example.mockbit.market.application.MarketDataPublisher;
+import com.example.mockbit.market.domain.Market;
 import com.example.mockbit.support.MutableClock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.socket.BinaryMessage;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
@@ -25,7 +24,6 @@ import java.util.concurrent.CompletableFuture;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
@@ -38,16 +36,16 @@ import static org.mockito.Mockito.when;
  * 시세 연결이 끊기거나 멈췄을 때 다시 이어지는지 확인한다.
  * 실제 스케줄러 대신 watch()를 직접 부르고, 시간은 시계를 돌려 흘려보낸다.
  */
-class UpbitPriceFeedTest {
+class UpbitMarketFeedTest {
 
     private static final String URL = "wss://example.test/ws";
     private static final Duration TICK = Duration.ofSeconds(2);
 
     private final MutableClock clock = new MutableClock(Instant.parse("2027-01-01T03:44:00Z"));
-    private final KafkaProducerService kafka = mock(KafkaProducerService.class);
+    private final RecordingMarketDataListener received = new RecordingMarketDataListener();
     private final FakeClient client = new FakeClient();
     private UpbitWebSocketHandler handler;
-    private UpbitPriceFeed feed;
+    private UpbitMarketFeed feed;
 
     /** 연결 요청을 모아 두었다가 테스트가 성공·실패를 정하게 하는 가짜 웹소켓 클라이언트 */
     private static class FakeClient implements WebSocketClient {
@@ -73,21 +71,12 @@ class UpbitPriceFeedTest {
 
     @BeforeEach
     void setUp() {
-        handler = new UpbitWebSocketHandler(kafka, clock);
-        ReflectionTestUtils.setField(handler, "priceTopic", "mockbit");
-        feed = ReflectionTestUtils.invokeMethod(this, "newFeed");
-    }
-
-    @SuppressWarnings("unused")
-    private UpbitPriceFeed newFeed() throws Exception {
-        var constructor = UpbitPriceFeed.class.getDeclaredConstructor(
-                UpbitWebSocketHandler.class, WebSocketClient.class, java.time.Clock.class, String.class);
-        constructor.setAccessible(true);
-        return constructor.newInstance(handler, client, clock, URL);
+        handler = new UpbitWebSocketHandler(new MarketDataPublisher(List.of(received)), clock);
+        feed = new UpbitMarketFeed(handler, client, clock, URL);
     }
 
     private void watch() {
-        ReflectionTestUtils.invokeMethod(feed, "watch");
+        feed.watch();
     }
 
     /** 시간을 흘려보내며 2초마다 한 번씩 살핀다. */
@@ -254,7 +243,7 @@ class UpbitPriceFeedTest {
     }
 
     @Test
-    void 받은_시세는_다시_연결한_뒤에도_토픽에_올린다() throws Exception {
+    void 받은_시세는_다시_연결한_뒤에도_넘긴다() throws Exception {
         watch();
         WebSocketSession first = succeedLastAttempt();
         when(first.isOpen()).thenReturn(false);
@@ -264,6 +253,8 @@ class UpbitPriceFeedTest {
 
         receiveTick(second);
 
-        verify(kafka).sendMessage(anyString(), org.mockito.ArgumentMatchers.eq("BTC"), org.mockito.ArgumentMatchers.eq("66883000"));
+        assertThat(received.tickers).hasSize(1);
+        assertThat(received.tickers.get(0).market()).isEqualTo(Market.BTC);
+        assertThat(received.tickers.get(0).price()).isEqualByComparingTo("66883000");
     }
 }

@@ -14,8 +14,6 @@ import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
 @RequiredArgsConstructor
 public class RealTimeProfitWebSocketConfig implements WebSocketConfigurer {
 
-    private static final String[] DEFAULT_ALLOWED_ORIGINS = {"http://localhost:3000"};
-
     private final RealTimeProfitWebSocketHandler realTimeProfitWebSocketHandler;
     private final ProfitHandshakeInterceptor profitHandshakeInterceptor;
     private final CorsProperties corsProperties;
@@ -24,12 +22,6 @@ public class RealTimeProfitWebSocketConfig implements WebSocketConfigurer {
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
         registry.addHandler(realTimeProfitWebSocketHandler, "/ws/profit")
                 .addInterceptors(profitHandshakeInterceptor)
-                .setAllowedOrigins(allowedOrigins());
-    }
-
-    /** 화면이 올라가는 출처만 허용한다. 설정이 없으면 HTTP API의 CORS와 같은 기본값을 쓴다. */
-    private String[] allowedOrigins() {
-        String[] configured = corsProperties.allowedOrigins();
-        return configured == null || configured.length == 0 ? DEFAULT_ALLOWED_ORIGINS : configured;
+                .setAllowedOrigins(corsProperties.allowedOriginsOrDefault());
     }
 }

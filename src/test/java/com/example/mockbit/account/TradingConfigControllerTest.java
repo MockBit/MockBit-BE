@@ -36,7 +36,14 @@ class TradingConfigControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.defaultSymbol").value("BTC"))
                 .andExpect(jsonPath("$.markets[0].symbol").value("BTC"))
-                .andExpect(jsonPath("$.markets[0].name").value("비트코인"))
-                .andExpect(jsonPath("$.markets[0].upbitCode").value("KRW-BTC"));
+                .andExpect(jsonPath("$.markets[0].name").value("비트코인"));
+    }
+
+    @Test
+    void 종목_정보에_시세_공급처의_코드는_넣지_않는다() throws Exception {
+        // 화면은 종목 기호로 MockBit 서버에만 시세를 묻는다. 거래소를 직접 부르지 않는다.
+        mockMvc.perform(get("/api/trading/config"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.markets[0].upbitCode").doesNotExist());
     }
 }

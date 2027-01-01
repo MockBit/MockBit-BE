@@ -21,7 +21,7 @@ public class PriceStore {
 
     /**
      * 이보다 오래된 가격은 현재가로 쓰지 않는다.
-     * 시세 연결이 정상이면 거래가 없는 동안에도 10초마다 현재가를 다시 받아 오므로(UpbitPriceFeed), 이 안에 늘 새 값이 있다.
+     * 시세 연결이 정상이면 거래가 없는 동안에도 10초마다 현재가를 다시 받아 오므로(UpbitMarketFeed), 이 안에 늘 새 값이 있다.
      */
     public static final Duration MAX_AGE = Duration.ofSeconds(20);
 

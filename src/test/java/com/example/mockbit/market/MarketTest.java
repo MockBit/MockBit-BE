@@ -37,14 +37,8 @@ class MarketTest {
     }
 
     @Test
-    void 업비트_마켓_코드로_종목을_찾는다() {
-        assertThat(Market.findByUpbitCode("KRW-BTC")).contains(Market.BTC);
-        assertThat(Market.findByUpbitCode("KRW-NOPE")).isEmpty();
+    void 종목_기호는_상수_이름이다() {
         assertThat(Market.BTC.symbol()).isEqualTo("BTC");
-    }
-
-    @Test
-    void 종목마다_업비트_마켓_코드가_다르다() {
-        assertThat(Market.values()).extracting(Market::getUpbitCode).doesNotHaveDuplicates();
+        assertThat(Market.BTC.getKoreanName()).isEqualTo("비트코인");
     }
 }
