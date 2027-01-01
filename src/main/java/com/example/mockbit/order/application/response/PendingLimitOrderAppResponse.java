@@ -6,33 +6,35 @@ import com.example.mockbit.order.domain.Order;
  * 미체결 지정가 주문 한 건.
  *
  * @param orderPrice 매수: 증거금 / 매도: 수량 × 주문 가격
- * @param btcAmount  매도 수량. 매수 주문이면 null
+ * @param quantity  매도 수량. 매수 주문이면 null
  */
 public record PendingLimitOrderAppResponse(
         String id,
+        String symbol,
         String price,
         Long userId,
         String orderedAt,
-        String btcPrice,
+        String marketPrice,
         String orderPrice,
         int leverage,
         String position,
         String sellOrBuy,
-        String btcAmount
+        String quantity
 ) {
 
     public static PendingLimitOrderAppResponse of(Order order) {
         return new PendingLimitOrderAppResponse(
                 order.getId(),
+                order.getMarket().symbol(),
                 order.getPrice(),
                 order.getUserId(),
                 order.getOrderedAt(),
-                order.getBtcPrice(),
+                order.getMarketPrice(),
                 order.getOrderPrice(),
                 order.getLeverage(),
                 order.getPosition(),
                 order.getSellOrBuy(),
-                order.isSell() ? order.getBtcAmount() : null
+                order.isSell() ? order.getQuantity() : null
         );
     }
 }

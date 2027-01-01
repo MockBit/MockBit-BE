@@ -78,14 +78,14 @@ public class TradeStatsService {
                 : total.divide(BigDecimal.valueOf(profits.size()), 0, RoundingMode.HALF_UP);
 
         return new TradeStatsAppResponse.Summary(
-                won(total),
+                whole(total),
                 profits.size(),
                 wins,
                 losses,
                 winRate.setScale(2, RoundingMode.HALF_UP).toPlainString(),
-                won(average),
-                won(best == null ? BigDecimal.ZERO : best),
-                won(worst == null ? BigDecimal.ZERO : worst),
+                whole(average),
+                whole(best == null ? BigDecimal.ZERO : best),
+                whole(worst == null ? BigDecimal.ZERO : worst),
                 liquidations
         );
     }
@@ -105,12 +105,12 @@ public class TradeStatsService {
             BigDecimal dayProfit = profitByDay.getOrDefault(day, BigDecimal.ZERO);
             cumulative = cumulative.add(dayProfit);
             daily.add(new TradeStatsAppResponse.Daily(
-                    day.toString(), won(dayProfit), won(cumulative), countByDay.getOrDefault(day, 0)));
+                    day.toString(), whole(dayProfit), whole(cumulative), countByDay.getOrDefault(day, 0)));
         }
         return daily;
     }
 
-    private String won(BigDecimal value) {
+    private String whole(BigDecimal value) {
         return value.setScale(0, RoundingMode.HALF_UP).toPlainString();
     }
 }

@@ -1,8 +1,8 @@
 package com.example.mockbit.account;
 
 import com.example.mockbit.account.application.AccountService;
-import com.example.mockbit.account.application.BtcService;
 import com.example.mockbit.account.application.PositionService;
+import com.example.mockbit.account.application.PositionTickService;
 import com.example.mockbit.account.application.RechargeService;
 import com.example.mockbit.account.application.response.PositionAppResponse;
 import com.example.mockbit.account.application.response.RechargeAppResponse;
@@ -12,6 +12,8 @@ import com.example.mockbit.common.auth.application.AuthService;
 import com.example.mockbit.common.auth.config.AuthConfig;
 import com.example.mockbit.common.exception.MockBitException;
 import com.example.mockbit.common.exception.MockbitErrorCode;
+import com.example.mockbit.market.domain.Market;
+import com.example.mockbit.support.InMemoryLoginSessionStore;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -31,7 +33,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(AccountController.class)
-@Import(AuthConfig.class)
+@Import({AuthConfig.class, InMemoryLoginSessionStore.class})
 class AccountControllerTest {
 
     private static final Long USER_ID = 1L;
@@ -46,7 +48,7 @@ class AccountControllerTest {
     private AccountService accountService;
 
     @MockBean
-    private BtcService btcService;
+    private PositionTickService positionTickService;
 
     @MockBean
     private RechargeService rechargeService;
@@ -55,19 +57,19 @@ class AccountControllerTest {
     private PositionService positionService;
 
     private PositionAppResponse longPosition(String takeProfit, String stopLoss) {
-        return new PositionAppResponse("LONG", "0.10000000", "0.03000000", "100000000", "10.00",
+        return new PositionAppResponse("BTC", "LONG", "0.10000000", "0.03000000", "100000000", "10.00",
                 "1000000", "90400000", takeProfit, stopLoss);
     }
 
     @Test
     void 포지션을_조회하면_판매_가능_수량과_익절_손절가를_함께_돌려준다() throws Exception {
-        when(positionService.getPosition(USER_ID)).thenReturn(longPosition("110000000", null));
+        when(positionService.getPosition(USER_ID, Market.BTC)).thenReturn(longPosition("110000000", null));
 
         mockMvc.perform(get("/api/accounts/position").cookie(loginCookie()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.position").value("LONG"))
-                .andExpect(jsonPath("$.btcAmount").value("0.10000000"))
-                .andExpect(jsonPath("$.sellableBtc").value("0.03000000"))
+                .andExpect(jsonPath("$.quantity").value("0.10000000"))
+                .andExpect(jsonPath("$.sellableQuantity").value("0.03000000"))
                 .andExpect(jsonPath("$.avgEntryPrice").value("100000000"))
                 .andExpect(jsonPath("$.leverage").value("10.00"))
                 .andExpect(jsonPath("$.margin").value("1000000"))
@@ -78,7 +80,7 @@ class AccountControllerTest {
 
     @Test
     void 익절가와_손절가를_설정한다() throws Exception {
-        when(positionService.changeTakeProfitAndStopLoss(USER_ID, "110000000", "95000000"))
+        when(positionService.changeTakeProfitAndStopLoss(USER_ID, Market.BTC, "110000000", "95000000"))
                 .thenReturn(longPosition("110000000", "95000000"));
 
         mockMvc.perform(put("/api/accounts/position/tp-sl").cookie(loginCookie())
@@ -91,7 +93,7 @@ class AccountControllerTest {
 
     @Test
     void 익절가와_손절가를_null로_보내면_해제한다() throws Exception {
-        when(positionService.changeTakeProfitAndStopLoss(USER_ID, null, null)).thenReturn(longPosition(null, null));
+        when(positionService.changeTakeProfitAndStopLoss(USER_ID, Market.BTC, null, null)).thenReturn(longPosition(null, null));
 
         mockMvc.perform(put("/api/accounts/position/tp-sl").cookie(loginCookie())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -99,12 +101,12 @@ class AccountControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.takeProfitPrice").value((Object) null));
 
-        verify(positionService).changeTakeProfitAndStopLoss(USER_ID, null, null);
+        verify(positionService).changeTakeProfitAndStopLoss(USER_ID, Market.BTC, null, null);
     }
 
     @Test
     void 잘못된_익절가는_400과_이유를_돌려준다() throws Exception {
-        when(positionService.changeTakeProfitAndStopLoss(USER_ID, "90000000", null))
+        when(positionService.changeTakeProfitAndStopLoss(USER_ID, Market.BTC, "90000000", null))
                 .thenThrow(new MockBitException(MockbitErrorCode.INVALID_TP_SL, "익절가는 현재가보다 높아야 합니다."));
 
         mockMvc.perform(put("/api/accounts/position/tp-sl").cookie(loginCookie())
@@ -117,7 +119,7 @@ class AccountControllerTest {
 
     @Test
     void 포지션이_없으면_익절_손절을_설정할_수_없다() throws Exception {
-        when(positionService.changeTakeProfitAndStopLoss(USER_ID, "110000000", null))
+        when(positionService.changeTakeProfitAndStopLoss(USER_ID, Market.BTC, "110000000", null))
                 .thenThrow(new MockBitException(MockbitErrorCode.NO_POSITION));
 
         mockMvc.perform(put("/api/accounts/position/tp-sl").cookie(loginCookie())
@@ -126,17 +128,6 @@ class AccountControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode").value("NO_POSITION"))
                 .andExpect(jsonPath("$.message").value("보유 중인 포지션이 없습니다."));
-    }
-
-    @Test
-    void 보유_수량_조회는_판매_가능_수량도_돌려준다() throws Exception {
-        when(btcService.getBtcBalanceByUserId(USER_ID)).thenReturn("0.10000000");
-        when(positionService.getSellableBtc(USER_ID)).thenReturn("0.03000000");
-
-        mockMvc.perform(get("/api/accounts/btc").cookie(loginCookie()))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.btc").value("0.10000000"))
-                .andExpect(jsonPath("$.sellableBtc").value("0.03000000"));
     }
 
     @Test

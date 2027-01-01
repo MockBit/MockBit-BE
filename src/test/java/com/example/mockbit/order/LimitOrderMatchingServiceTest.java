@@ -2,6 +2,7 @@ package com.example.mockbit.order;
 
 import com.example.mockbit.common.exception.MockBitException;
 import com.example.mockbit.common.exception.MockbitErrorCode;
+import com.example.mockbit.market.domain.Market;
 import com.example.mockbit.order.application.LimitOrderMatchingService;
 import com.example.mockbit.order.application.OrderResultService;
 import com.example.mockbit.order.application.PendingLimitOrderBook;
@@ -53,7 +54,7 @@ class LimitOrderMatchingServiceTest {
 
     private Order pendingOrder(String sellOrBuy) {
         Order order = Order.builder()
-                .price("95000000").btcPrice("100000000").orderPrice("1000000")
+                .price("95000000").marketPrice("100000000").orderPrice("1000000")
                 .userId(USER_ID).leverage(10).position("LONG").sellOrBuy(sellOrBuy)
                 .build();
         limitOrderRepository.save(order);
@@ -65,7 +66,7 @@ class LimitOrderMatchingServiceTest {
     void 시세가_주문가에_닿으면_체결한다() {
         Order order = pendingOrder("BUY");
 
-        matchingService.matchAndFill(new BigDecimal("94900000"));
+        matchingService.matchAndFill(Market.BTC, new BigDecimal("94900000"));
 
         verify(orderResultService).fillLimitOrder(order);
         assertThat(orderBook.size()).isZero();
@@ -75,7 +76,7 @@ class LimitOrderMatchingServiceTest {
     void 시세가_닿지_않으면_체결하지_않는다() {
         pendingOrder("BUY");
 
-        matchingService.matchAndFill(new BigDecimal("97000000"));
+        matchingService.matchAndFill(Market.BTC, new BigDecimal("97000000"));
 
         verify(orderResultService, never()).fillLimitOrder(any());
         assertThat(orderBook.size()).isEqualTo(1);
@@ -85,8 +86,8 @@ class LimitOrderMatchingServiceTest {
     void 같은_주문은_한_번만_체결한다() {
         pendingOrder("BUY");
 
-        matchingService.matchAndFill(new BigDecimal("95000000"));
-        matchingService.matchAndFill(new BigDecimal("95000000"));
+        matchingService.matchAndFill(Market.BTC, new BigDecimal("95000000"));
+        matchingService.matchAndFill(Market.BTC, new BigDecimal("95000000"));
 
         verify(orderResultService, times(1)).fillLimitOrder(any());
     }
@@ -96,7 +97,7 @@ class LimitOrderMatchingServiceTest {
         Order order = pendingOrder("BUY");
         when(orderResultService.fillLimitOrder(order)).thenReturn(false);
 
-        matchingService.matchAndFill(new BigDecimal("95000000"));
+        matchingService.matchAndFill(Market.BTC, new BigDecimal("95000000"));
 
         verify(orderResultService, never()).rejectLimitOrder(any(), anyString());
         assertThat(orderBook.size()).isZero();
@@ -108,7 +109,7 @@ class LimitOrderMatchingServiceTest {
         doThrow(new MockBitException(MockbitErrorCode.ALREADY_IN_POSITION))
                 .when(orderResultService).fillLimitOrder(order);
 
-        matchingService.matchAndFill(new BigDecimal("95000000"));
+        matchingService.matchAndFill(Market.BTC, new BigDecimal("95000000"));
 
         verify(orderResultService).rejectLimitOrder(order, MockbitErrorCode.ALREADY_IN_POSITION.getMessage());
         assertThat(orderBook.size()).isZero();
@@ -121,13 +122,13 @@ class LimitOrderMatchingServiceTest {
                 .thenThrow(new IllegalStateException("DB 연결 끊김"))
                 .thenReturn(true);
 
-        matchingService.matchAndFill(new BigDecimal("95000000"));
+        matchingService.matchAndFill(Market.BTC, new BigDecimal("95000000"));
 
         verify(orderResultService, never()).rejectLimitOrder(any(), anyString());
         assertThat(orderBook.size()).isEqualTo(1);
         assertThat(limitOrderRepository.findById(order.getId())).isPresent();
 
-        matchingService.matchAndFill(new BigDecimal("95000000"));
+        matchingService.matchAndFill(Market.BTC, new BigDecimal("95000000"));
 
         verify(orderResultService, times(2)).fillLimitOrder(order);
         assertThat(orderBook.size()).isZero();
@@ -141,7 +142,7 @@ class LimitOrderMatchingServiceTest {
         doThrow(new IllegalStateException("DB 연결 끊김"))
                 .when(orderResultService).rejectLimitOrder(any(), anyString());
 
-        matchingService.matchAndFill(new BigDecimal("95000000"));
+        matchingService.matchAndFill(Market.BTC, new BigDecimal("95000000"));
 
         assertThat(orderBook.size()).isEqualTo(1);
     }
@@ -153,7 +154,7 @@ class LimitOrderMatchingServiceTest {
         doThrow(new MockBitException(MockbitErrorCode.ALREADY_IN_POSITION))
                 .when(orderResultService).fillLimitOrder(failing);
 
-        matchingService.matchAndFill(new BigDecimal("95000000"));
+        matchingService.matchAndFill(Market.BTC, new BigDecimal("95000000"));
 
         verify(orderResultService).fillLimitOrder(succeeding);
     }
@@ -165,7 +166,7 @@ class LimitOrderMatchingServiceTest {
                 new PendingLimitOrderBook(), limitOrderRepository, orderResultService, legacyLimitOrderMigration);
 
         restarted.restorePendingOrders();
-        restarted.matchAndFill(new BigDecimal("95000000"));
+        restarted.matchAndFill(Market.BTC, new BigDecimal("95000000"));
 
         verify(orderResultService).fillLimitOrder(order);
     }
@@ -178,7 +179,7 @@ class LimitOrderMatchingServiceTest {
         // 옮기는 순간 저장소에 주문이 생긴다
         when(legacyLimitOrderMigration.migrate()).thenAnswer(invocation -> {
             limitOrderRepository.save(Order.builder()
-                    .price("95000000").btcPrice("100000000").orderPrice("1000000")
+                    .price("95000000").marketPrice("100000000").orderPrice("1000000")
                     .userId(USER_ID).leverage(10).position("LONG").sellOrBuy("BUY").build());
             return 1;
         });
@@ -197,9 +198,25 @@ class LimitOrderMatchingServiceTest {
         when(legacyLimitOrderMigration.migrate()).thenThrow(new IllegalStateException("redis down"));
 
         restarted.restorePendingOrders();
-        restarted.matchAndFill(new BigDecimal("95000000"));
+        restarted.matchAndFill(Market.BTC, new BigDecimal("95000000"));
 
         verify(orderResultService).fillLimitOrder(order);
         inOrder(legacyLimitOrderMigration, orderResultService).verify(legacyLimitOrderMigration).migrate();
+    }
+
+    @Test
+    void 체결에_실패한_주문이_그_사이_저장소에서_사라졌으면_다시_시도하지_않는다() {
+        Order order = pendingOrder("BUY");
+        // 회원 탈퇴처럼 주문과 계좌가 함께 지워진 뒤에 체결을 시도한 상황
+        when(orderResultService.fillLimitOrder(order)).thenAnswer(invocation -> {
+            limitOrderRepository.delete(order);
+            throw new IllegalStateException("계좌 없음");
+        });
+
+        matchingService.matchAndFill(Market.BTC, new BigDecimal("95000000"));
+        matchingService.matchAndFill(Market.BTC, new BigDecimal("95000000"));
+
+        assertThat(orderBook.size()).isZero();
+        verify(orderResultService, times(1)).fillLimitOrder(order);
     }
 }

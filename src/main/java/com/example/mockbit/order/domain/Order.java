@@ -1,5 +1,7 @@
 package com.example.mockbit.order.domain;
 
+import com.example.mockbit.market.domain.Market;
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import lombok.AllArgsConstructor;
@@ -12,7 +14,8 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 
 /**
- * 미체결 지정가 주문. Redis에 JSON 문자열로 저장된다.
+ * 미체결 지정가 주문. 저장소(LimitOrderRepository)와 Kafka 메시지에서 이 형태로 주고받는다.
+ * 종목 구분이 생기기 전의 JSON(btcPrice, btcAmount, symbol 없음)도 읽을 수 있다.
  */
 @Data
 @Builder
@@ -25,16 +28,25 @@ public class Order implements Serializable {
     public static final String SELL = "SELL";
 
     private String id; // 주문 ID
+    private String symbol; // 종목 기호 -> BTC (없으면 기본 종목)
     private String price; // 주문 가격 -> 100,000,000
     private Long userId; // 주문자 ID -> 123
 
     private String orderedAt; // 주문 시간
-    private String btcPrice; // 주문 당시 BTC 가격 -> 110,000,000
+    @JsonAlias("btcPrice")
+    private String marketPrice; // 주문 당시 시세 -> 110,000,000
     private String orderPrice; // 주문 금액 (레버리지 적용 X) -> 1,000,000
     private int leverage; // 레버리지 -> 30
     private String position; // 숏 혹은 롱 -> Long
     private String sellOrBuy; // 구매 혹은 판매 여부 -> Buy
-    private String btcAmount; // 매도 수량 (매도 주문에만 있음) -> 0.01
+    @JsonAlias("btcAmount")
+    private String quantity; // 매도 수량 (매도 주문에만 있음) -> 0.01
+
+    /** 종목 기호가 없는 예전 주문은 기본 종목이다. 지원하지 않는 기호면 예외다. */
+    @JsonIgnore
+    public Market getMarket() {
+        return Market.from(symbol);
+    }
 
     @JsonIgnore
     public boolean isBuy() {
@@ -61,8 +73,8 @@ public class Order implements Serializable {
      */
     @JsonIgnore
     public BigDecimal getSellAmount() {
-        if (btcAmount != null && !btcAmount.isBlank()) {
-            return new BigDecimal(btcAmount);
+        if (quantity != null && !quantity.isBlank()) {
+            return new BigDecimal(quantity);
         }
         return getMargin().divide(getLimitPrice(), 8, RoundingMode.HALF_UP);
     }
@@ -77,7 +89,7 @@ public class Order implements Serializable {
         if (limitPrice == null) {
             return false;
         }
-        BigDecimal priceAtOrder = parseOrNull(btcPrice);
+        BigDecimal priceAtOrder = parseOrNull(marketPrice);
         if (priceAtOrder == null) {
             return currentPrice.compareTo(limitPrice) == 0;
         }

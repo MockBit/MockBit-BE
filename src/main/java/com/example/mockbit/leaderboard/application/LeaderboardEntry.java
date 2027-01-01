@@ -6,7 +6,7 @@ import java.math.RoundingMode;
 /**
  * 한 사용자의 기간 성과.
  *
- * @param profitAmount 기간 중 실현 손익 합계(원)
+ * @param profitAmount 기간 중 실현 손익 합계
  * @param profitRate   기간 수익률(%)
  * @param tradeCount   기간 중 포지션을 닫은 횟수(매도 체결 + 강제 청산)
  */

@@ -1,10 +1,12 @@
 package com.example.mockbit.order.application;
 
+import com.example.mockbit.market.domain.Market;
 import com.example.mockbit.order.domain.Order;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -18,21 +20,28 @@ import java.util.Map;
 @Component
 public class PendingLimitOrderBook {
 
-    private final Map<String, Order> orders = new LinkedHashMap<>();
+    private final Map<Market, Map<String, Order>> ordersByMarket = new EnumMap<>(Market.class);
 
+    /**
+     * 지원하지 않는 종목의 주문은 받지 않고 예외를 던진다. 색인에 들어가면 그 종목의 시세가 오지 않아 영영 체결되지 않는다.
+     */
     public synchronized void add(Order order) {
-        orders.put(order.getId(), order);
+        ordersByMarket.computeIfAbsent(order.getMarket(), market -> new LinkedHashMap<>()).put(order.getId(), order);
     }
 
     public synchronized void remove(String orderId) {
-        orders.remove(orderId);
+        ordersByMarket.values().forEach(orders -> orders.remove(orderId));
     }
 
     /**
-     * 현재 시세가 주문 가격에 닿은 주문을 색인에서 꺼내 접수 순서대로 돌려준다.
+     * 그 종목의 주문 가운데 현재 시세가 주문 가격에 닿은 주문을 색인에서 꺼내 접수 순서대로 돌려준다.
      */
-    public synchronized List<Order> pollReached(BigDecimal currentPrice) {
+    public synchronized List<Order> pollReached(Market market, BigDecimal currentPrice) {
         List<Order> reached = new ArrayList<>();
+        Map<String, Order> orders = ordersByMarket.get(market);
+        if (orders == null) {
+            return reached;
+        }
         Iterator<Order> iterator = orders.values().iterator();
         while (iterator.hasNext()) {
             Order order = iterator.next();
@@ -45,6 +54,6 @@ public class PendingLimitOrderBook {
     }
 
     public synchronized int size() {
-        return orders.size();
+        return ordersByMarket.values().stream().mapToInt(Map::size).sum();
     }
 }

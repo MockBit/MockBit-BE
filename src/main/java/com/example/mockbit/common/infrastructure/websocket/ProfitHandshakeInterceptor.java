@@ -1,6 +1,7 @@
 package com.example.mockbit.common.infrastructure.websocket;
 
 import com.example.mockbit.common.auth.application.AuthService;
+import com.example.mockbit.common.auth.application.LoginSession;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.server.ServerHttpRequest;
@@ -21,6 +22,8 @@ import java.util.Map;
 public class ProfitHandshakeInterceptor implements HandshakeInterceptor {
 
     public static final String USER_ID_ATTRIBUTE = "userId";
+    /** 이 연결을 연 로그인 세션. 그 로그인이 끊기면 연결도 닫는다. */
+    public static final String LOGIN_SESSION_ATTRIBUTE = "loginSessionId";
 
     private final AuthService authService;
 
@@ -32,7 +35,9 @@ public class ProfitHandshakeInterceptor implements HandshakeInterceptor {
                 throw new IllegalStateException("지원하지 않는 요청 형식입니다.");
             }
             String token = authService.getTokenFromCookie(servletRequest.getServletRequest());
-            attributes.put(USER_ID_ATTRIBUTE, String.valueOf(authService.findUserIdByJWT(token)));
+            LoginSession session = authService.findSession(token);
+            attributes.put(USER_ID_ATTRIBUTE, String.valueOf(session.userId()));
+            attributes.put(LOGIN_SESSION_ATTRIBUTE, session.sessionId());
             return true;
         } catch (Exception e) {
             response.setStatusCode(HttpStatus.UNAUTHORIZED);

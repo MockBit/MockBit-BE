@@ -2,6 +2,7 @@ package com.example.mockbit.common.auth.infrastructure;
 
 import com.example.mockbit.common.auth.Login;
 import com.example.mockbit.common.auth.application.AuthService;
+import com.example.mockbit.common.exception.AuthenticationException;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.MethodParameter;
@@ -27,7 +28,20 @@ public class AuthenticationPrincipalArgumentResolver implements HandlerMethodArg
             MethodParameter parameter, ModelAndViewContainer mavContainer,
             NativeWebRequest webRequest, WebDataBinderFactory binderFactory) throws Exception {
         HttpServletRequest request = webRequest.getNativeRequest(HttpServletRequest.class);
-        String jwt = authenticationExtractor.extract(request, authService.getTokenName());
-        return authService.findUserIdByJWT(jwt);
+        try {
+            String jwt = authenticationExtractor.extract(request, authService.getTokenName());
+            return authService.findUserIdByJWT(jwt);
+        } catch (AuthenticationException e) {
+            // 로그인이 선택인 곳은 토큰이 없거나 틀려도 로그아웃 상태로 본다.
+            if (isLoginOptional(parameter)) {
+                return null;
+            }
+            throw e;
+        }
+    }
+
+    private boolean isLoginOptional(MethodParameter parameter) {
+        Login login = parameter.getParameterAnnotation(Login.class);
+        return login != null && !login.required();
     }
 }

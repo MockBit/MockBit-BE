@@ -1,6 +1,7 @@
 package com.example.mockbit.order.application;
 
 import com.example.mockbit.common.exception.MockBitException;
+import com.example.mockbit.market.domain.Market;
 import com.example.mockbit.order.domain.Order;
 import com.example.mockbit.order.domain.repository.LimitOrderRepository;
 import com.example.mockbit.order.infrastructure.LegacyLimitOrderMigration;
@@ -43,8 +44,17 @@ public class LimitOrderMatchingService {
         }
         try {
             List<Order> orders = limitOrderRepository.findAll();
-            orders.forEach(orderBook::add);
-            log.info("미체결 지정가 주문 {}건을 복구했습니다.", orders.size());
+            int restored = 0;
+            for (Order order : orders) {
+                // 한 주문을 올리지 못해도 나머지 주문의 복구는 계속한다.
+                try {
+                    orderBook.add(order);
+                    restored++;
+                } catch (Exception e) {
+                    log.error("미체결 지정가 주문을 복구하지 못했습니다. - Order: {}, Error: {}", order.getId(), e.getMessage());
+                }
+            }
+            log.info("미체결 지정가 주문 {}건을 복구했습니다.", restored);
         } catch (Exception e) {
             log.error("미체결 지정가 주문을 복구하지 못했습니다. - Error: {}", e.getMessage());
         }
@@ -58,8 +68,8 @@ public class LimitOrderMatchingService {
         orderBook.remove(orderId);
     }
 
-    public void matchAndFill(BigDecimal currentPrice) {
-        for (Order order : orderBook.pollReached(currentPrice)) {
+    public void matchAndFill(Market market, BigDecimal currentPrice) {
+        for (Order order : orderBook.pollReached(market, currentPrice)) {
             fill(order);
         }
     }
@@ -80,7 +90,7 @@ public class LimitOrderMatchingService {
         } catch (Exception e) {
             log.error("지정가 주문 체결 중 오류가 발생해 다음 시세에 다시 시도합니다. - Order: {}, User: {}, Error: {}",
                     order.getId(), order.getUserId(), e.getMessage());
-            orderBook.add(order);
+            retryLater(order);
         }
     }
 
@@ -90,7 +100,23 @@ public class LimitOrderMatchingService {
         } catch (Exception e) {
             log.error("체결할 수 없는 지정가 주문을 취소하지 못해 다음 시세에 다시 시도합니다. - Order: {}, User: {}, Error: {}",
                     order.getId(), order.getUserId(), e.getMessage());
-            orderBook.add(order);
+            retryLater(order);
         }
+    }
+
+    /**
+     * 다음 시세에 다시 시도하도록 색인에 되돌린다.
+     * 그 사이 저장소에서 사라진 주문(회원 탈퇴 등)은 되돌리지 않는다. 되돌리면 체결도 취소도 못 한 채 계속 다시 시도하게 된다.
+     */
+    private void retryLater(Order order) {
+        try {
+            if (limitOrderRepository.findById(order.getId()).isEmpty()) {
+                log.info("저장소에 없는 주문이라 다시 시도하지 않습니다. - Order: {}", order.getId());
+                return;
+            }
+        } catch (Exception e) {
+            log.warn("주문이 남아 있는지 확인하지 못해 색인에 되돌립니다. - Order: {}, Error: {}", order.getId(), e.getMessage());
+        }
+        orderBook.add(order);
     }
 }

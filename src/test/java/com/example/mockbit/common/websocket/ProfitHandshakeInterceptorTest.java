@@ -1,6 +1,9 @@
 package com.example.mockbit.common.websocket;
 
 import com.example.mockbit.common.auth.application.AuthService;
+import com.example.mockbit.common.auth.application.LoginSession;
+import com.example.mockbit.common.exception.AuthenticationException;
+import com.example.mockbit.common.exception.MockbitErrorCode;
 import com.example.mockbit.common.infrastructure.websocket.ProfitHandshakeInterceptor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -44,10 +47,31 @@ class ProfitHandshakeInterceptorTest {
     @Test
     void 로그인_쿠키가_맞으면_그_사용자로_연결한다() {
         when(authService.getTokenFromCookie(servletRequest)).thenReturn("token");
-        when(authService.findUserIdByJWT("token")).thenReturn(7L);
+        when(authService.findSession("token")).thenReturn(new LoginSession(7L, "session-a"));
 
         assertThat(handshake()).isTrue();
         assertThat(attributes).containsEntry(ProfitHandshakeInterceptor.USER_ID_ATTRIBUTE, "7");
+    }
+
+    @Test
+    void 연결에_그_연결을_연_로그인_세션을_적어_둔다() {
+        when(authService.getTokenFromCookie(servletRequest)).thenReturn("token");
+        when(authService.findSession("token")).thenReturn(new LoginSession(7L, "session-a"));
+
+        handshake();
+
+        assertThat(attributes).containsEntry(ProfitHandshakeInterceptor.LOGIN_SESSION_ATTRIBUTE, "session-a");
+        assertThat(ProfitHandshakeInterceptor.LOGIN_SESSION_ATTRIBUTE).isEqualTo("loginSessionId");
+    }
+
+    @Test
+    void 로그아웃했거나_끊긴_로그인의_토큰이면_401로_거부한다() {
+        when(authService.getTokenFromCookie(servletRequest)).thenReturn("expired");
+        when(authService.findSession("expired")).thenThrow(new AuthenticationException(MockbitErrorCode.LOGIN_SESSION_EXPIRED));
+
+        assertThat(handshake()).isFalse();
+        assertThat(servletResponse.getStatus()).isEqualTo(HttpStatus.UNAUTHORIZED.value());
+        assertThat(attributes).isEmpty();
     }
 
     @Test
@@ -55,7 +79,7 @@ class ProfitHandshakeInterceptorTest {
         servletRequest.setQueryString("userId=999");
         servletRequest.setParameter("userId", "999");
         when(authService.getTokenFromCookie(servletRequest)).thenReturn("token");
-        when(authService.findUserIdByJWT("token")).thenReturn(7L);
+        when(authService.findSession("token")).thenReturn(new LoginSession(7L, "session-a"));
 
         handshake();
 
@@ -74,9 +98,10 @@ class ProfitHandshakeInterceptorTest {
     @Test
     void 토큰이_잘못됐으면_401로_거부한다() {
         when(authService.getTokenFromCookie(servletRequest)).thenReturn("broken");
-        when(authService.findUserIdByJWT("broken")).thenThrow(new IllegalArgumentException("잘못된 토큰"));
+        when(authService.findSession("broken")).thenThrow(new AuthenticationException(MockbitErrorCode.TOKEN_NOT_VALID));
 
         assertThat(handshake()).isFalse();
         assertThat(servletResponse.getStatus()).isEqualTo(HttpStatus.UNAUTHORIZED.value());
+        assertThat(attributes).isEmpty();
     }
 }

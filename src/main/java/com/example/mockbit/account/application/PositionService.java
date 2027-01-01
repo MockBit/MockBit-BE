@@ -1,11 +1,12 @@
 package com.example.mockbit.account.application;
 
 import com.example.mockbit.account.application.response.PositionAppResponse;
-import com.example.mockbit.account.domain.Btc;
-import com.example.mockbit.account.domain.repository.BtcRepository;
+import com.example.mockbit.account.domain.Position;
+import com.example.mockbit.account.domain.repository.PositionRepository;
 import com.example.mockbit.common.exception.MockBitException;
 import com.example.mockbit.common.exception.MockbitErrorCode;
-import com.example.mockbit.common.infrastructure.redis.BtcPriceStore;
+import com.example.mockbit.common.infrastructure.redis.PriceStore;
+import com.example.mockbit.market.domain.Market;
 import com.example.mockbit.order.application.PendingSellOrders;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -21,43 +22,34 @@ import java.math.RoundingMode;
 @RequiredArgsConstructor
 public class PositionService {
 
-    private final BtcRepository btcRepository;
+    private final PositionRepository positionRepository;
     private final TradingLock tradingLock;
     private final PendingSellOrders pendingSellOrders;
-    private final BtcPriceStore btcPriceStore;
+    private final PriceStore priceStore;
 
     @Transactional(readOnly = true)
-    public PositionAppResponse getPosition(Long userId) {
-        Btc btc = getBtc(userId);
-        return PositionAppResponse.of(btc, pendingSellOrders.sellableAmount(userId, btc));
+    public PositionAppResponse getPosition(Long userId, Market market) {
+        // 아직 거래한 적 없는 종목이면 빈 포지션으로 답한다.
+        Position position = positionRepository.findByUserIdAndMarket(userId, market)
+                .orElseGet(() -> Position.unopened(market));
+        return PositionAppResponse.of(position, pendingSellOrders.sellableAmount(userId, position));
     }
 
-    /** 판매 가능 수량 = 보유 수량 - 미체결 지정가 매도 수량 */
-    @Transactional(readOnly = true)
-    public String getSellableBtc(Long userId) {
-        return pendingSellOrders.sellableAmount(userId, getBtc(userId))
-                .setScale(8, RoundingMode.HALF_UP)
-                .toPlainString();
-    }
 
     /**
      * 익절가·손절가를 통째로 바꾼다. 비어 있으면 해제한다.
      * 시세가 설정한 가격에 닿으면 포지션 전량을 그 시세에 닫는다.
      */
     @Transactional
-    public PositionAppResponse changeTakeProfitAndStopLoss(Long userId, String takeProfitPrice, String stopLossPrice) {
+    public PositionAppResponse changeTakeProfitAndStopLoss(Long userId, Market market, String takeProfitPrice, String stopLossPrice) {
         BigDecimal takeProfit = parsePrice(takeProfitPrice);
         BigDecimal stopLoss = parsePrice(stopLossPrice);
 
-        Btc btc = tradingLock.acquire(userId).btc();
-        btc.changeTakeProfitAndStopLoss(takeProfit, stopLoss, btcPriceStore.getCurrentPrice());
-        return PositionAppResponse.of(btc, pendingSellOrders.sellableAmount(userId, btc));
+        Position position = tradingLock.acquire(userId, market).position();
+        position.changeTakeProfitAndStopLoss(takeProfit, stopLoss, priceStore.getCurrentPrice(market));
+        return PositionAppResponse.of(position, pendingSellOrders.sellableAmount(userId, position));
     }
 
-    private Btc getBtc(Long userId) {
-        return btcRepository.findByUserId(userId)
-                .orElseThrow(() -> new MockBitException(MockbitErrorCode.BTC_NOT_FOUND));
-    }
 
     private BigDecimal parsePrice(String value) {
         if (value == null || value.isBlank()) {

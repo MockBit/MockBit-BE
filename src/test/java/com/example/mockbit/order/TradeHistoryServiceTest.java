@@ -2,6 +2,7 @@ package com.example.mockbit.order;
 
 import com.example.mockbit.common.exception.MockBitException;
 import com.example.mockbit.common.exception.MockbitErrorCode;
+import com.example.mockbit.market.domain.Market;
 import com.example.mockbit.order.application.TradeHistoryService;
 import com.example.mockbit.order.application.response.TradeHistoryAppResponse;
 import com.example.mockbit.order.domain.OrderResult;
@@ -37,7 +38,7 @@ class TradeHistoryServiceTest {
 
     private OrderResult entry() {
         OrderResult entry = new OrderResult(
-                USER_ID, "100000000", "2026-12-30T00:00:00Z", "100000000", "1000000", 10, "LONG", "BUY");
+                USER_ID, Market.BTC, "100000000", "2026-12-30T00:00:00Z", "100000000", "1000000", 10, "LONG", "BUY");
         entry.recordOpen(OrderResult.MARKET, new BigDecimal("0.1"), new BigDecimal("1000000"));
         return entry;
     }

@@ -35,3 +35,9 @@ out/
 
 ### VS Code ###
 .vscode/
+
+### 올린 파일(프로필 사진) ###
+/uploads/
+
+### 로컬 테스트 계정 메모(비밀번호가 들어 있음) ###
+/local-test-accounts.md

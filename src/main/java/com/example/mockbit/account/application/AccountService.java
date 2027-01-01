@@ -1,14 +1,15 @@
 package com.example.mockbit.account.application;
 
 import com.example.mockbit.account.domain.Account;
-import com.example.mockbit.account.domain.Btc;
 import com.example.mockbit.account.domain.ClosedPosition;
+import com.example.mockbit.account.domain.Position;
 import com.example.mockbit.account.domain.RealizedProfit;
 import com.example.mockbit.account.domain.repository.AccountRepository;
-import com.example.mockbit.account.domain.repository.BtcRepository;
+import com.example.mockbit.account.domain.repository.PositionRepository;
 import com.example.mockbit.account.domain.repository.RealizedProfitRepository;
 import com.example.mockbit.common.exception.MockBitException;
 import com.example.mockbit.common.exception.MockbitErrorCode;
+import com.example.mockbit.market.domain.Market;
 import com.example.mockbit.user.domain.User;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -24,16 +25,20 @@ import java.time.Instant;
 public class AccountService {
 
     private final AccountRepository accountRepository;
-    private final BtcRepository btcRepository;
+    private final PositionRepository positionRepository;
     private final RealizedProfitRepository realizedProfitRepository;
     private final TradingLock tradingLock;
 
+    /**
+     * 가입한 사용자의 계좌와 종목별 빈 포지션을 만든다.
+     * 가입 뒤에 추가된 종목의 포지션은 그 종목을 처음 거래할 때 만들어진다(TradingLock).
+     */
     @Transactional
     public void createAccountForUser(User user) {
-        Account account = new Account(user);
-        Btc btc = new Btc(user);
-        accountRepository.save(account);
-        btcRepository.save(btc);
+        accountRepository.save(new Account(user));
+        for (Market market : Market.values()) {
+            positionRepository.save(new Position(user, market));
+        }
     }
 
     public Account getAccountByUserId(Long userId) {
@@ -46,10 +51,14 @@ public class AccountService {
     }
 
     /**
-     * 반대 포지션을 이미 들고 있으면 진입할 수 없다. 주문 접수처럼 뒤이어 잔고를 바꿀 때는 잠금을 먼저 잡고 부른다.
+     * 같은 종목에 반대 방향 포지션을 이미 들고 있으면 진입할 수 없다.
+     * 주문 접수처럼 뒤이어 잔고를 바꿀 때는 잠금을 먼저 잡고 부른다.
      */
-    public void validatePositionOpenable(Long userId, String position) {
-        if (getBtcByUserId(userId).isOppositeTo(position)) {
+    public void validatePositionOpenable(Long userId, Market market, String side) {
+        boolean opposite = positionRepository.findByUserIdAndMarket(userId, market)
+                .map(position -> position.isOppositeTo(side))
+                .orElse(false);
+        if (opposite) {
             throw new MockBitException(MockbitErrorCode.ALREADY_IN_POSITION);
         }
     }
@@ -59,7 +68,7 @@ public class AccountService {
      */
     @Transactional
     public void reserveMargin(Long userId, BigDecimal margin) {
-        tradingLock.acquire(userId).account().deductBalance(margin);
+        tradingLock.lockAccount(userId).deductBalance(margin);
     }
 
     /**
@@ -67,56 +76,51 @@ public class AccountService {
      */
     @Transactional
     public void releaseMargin(Long userId, BigDecimal margin) {
-        tradingLock.acquire(userId).account().refundBalance(margin);
+        tradingLock.lockAccount(userId).refundBalance(margin);
     }
 
     /**
      * 시장가 매수: 증거금을 차감하고 곧바로 포지션에 진입한다.
      *
-     * @return 체결된 BTC 수량
+     * @return 체결된 수량
      */
     @Transactional
-    public BigDecimal buyAtMarket(Long userId, BigDecimal margin, BigDecimal price, int leverage, String position) {
-        TradingLock.LockedAccount locked = tradingLock.acquire(userId);
-        Btc btc = locked.btc();
-        if (btc.isOppositeTo(position)) {
+    public BigDecimal buyAtMarket(Long userId, Market market, BigDecimal margin, BigDecimal price, int leverage, String side) {
+        TradingLock.LockedAccount locked = tradingLock.acquire(userId, market);
+        Position position = locked.position();
+        if (position.isOppositeTo(side)) {
             throw new MockBitException(MockbitErrorCode.ALREADY_IN_POSITION);
         }
         locked.account().deductBalance(margin);
-        return btc.increase(position, margin, price, leverage);
+        return position.increase(side, margin, price, leverage);
     }
 
     /**
      * 지정가 매수 체결: 증거금은 주문 접수 때 이미 차감했으므로 포지션만 반영한다.
      *
-     * @return 체결된 BTC 수량
+     * @return 체결된 수량
      */
     @Transactional
-    public BigDecimal openReservedPosition(Long userId, BigDecimal margin, BigDecimal price, int leverage, String position) {
-        return tradingLock.acquire(userId).btc().increase(position, margin, price, leverage);
+    public BigDecimal openReservedPosition(Long userId, Market market, BigDecimal margin, BigDecimal price, int leverage, String side) {
+        return tradingLock.acquire(userId, market).position().increase(side, margin, price, leverage);
     }
 
     /**
-     * 매도 체결: 포지션을 줄이고 증거금 + 실현 손익을 원화 잔고로 돌려준다. 실현 손익은 기록으로 남긴다.
+     * 매도 체결: 포지션을 줄이고 증거금 + 실현 손익을 잔고로 돌려준다. 실현 손익은 기록으로 남긴다.
      *
-     * @param expectedPosition 주문 당시 포지션. null이 아니면 현재 포지션과 같을 때만 체결한다.
-     * @return 닫은 수량, 묶여 있던 증거금, 잔고에 더해진 원화
+     * @param expectedSide 주문 당시 포지션 방향. null이 아니면 현재 방향과 같을 때만 체결한다.
+     * @return 닫은 수량, 묶여 있던 증거금, 잔고에 더해진 금액
      */
     @Transactional
-    public ClosedPosition closePosition(Long userId, BigDecimal btcAmount, BigDecimal price, String expectedPosition) {
-        TradingLock.LockedAccount locked = tradingLock.acquire(userId);
-        Btc btc = locked.btc();
-        if (expectedPosition != null && btc.isOppositeTo(expectedPosition)) {
+    public ClosedPosition closePosition(Long userId, Market market, BigDecimal quantity, BigDecimal price, String expectedSide) {
+        TradingLock.LockedAccount locked = tradingLock.acquire(userId, market);
+        Position position = locked.position();
+        if (expectedSide != null && position.isOppositeTo(expectedSide)) {
             throw new MockBitException(MockbitErrorCode.ALREADY_IN_POSITION);
         }
-        ClosedPosition closed = btc.reduce(btcAmount, price);
+        ClosedPosition closed = position.reduce(quantity, price);
         locked.account().refundBalance(closed.settlement());
         realizedProfitRepository.save(RealizedProfit.ofSell(userId, closed, Instant.now()));
         return closed;
-    }
-
-    private Btc getBtcByUserId(Long userId) {
-        return btcRepository.findByUserId(userId)
-                .orElseThrow(() -> new MockBitException(MockbitErrorCode.BTC_NOT_FOUND));
     }
 }

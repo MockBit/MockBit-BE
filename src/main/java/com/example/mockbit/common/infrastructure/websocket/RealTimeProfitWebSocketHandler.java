@@ -1,7 +1,9 @@
 package com.example.mockbit.common.infrastructure.websocket;
 
+import com.example.mockbit.common.auth.application.LoginSessionsExpiredEvent;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
@@ -48,6 +50,23 @@ public class RealTimeProfitWebSocketHandler extends TextWebSocketHandler {
             userSessions.remove(session.getId());
             return userSessions.isEmpty() ? null : userSessions;
         });
+    }
+
+    /**
+     * 로그아웃했거나 비밀번호 변경·탈퇴로 끊긴 로그인이 열어 둔 연결을 닫는다. 같은 사용자의 다른 로그인 연결은 그대로 둔다.
+     */
+    @EventListener
+    public void closeConnectionsOf(LoginSessionsExpiredEvent event) {
+        Map<String, WebSocketSession> userSessions = sessions.get(String.valueOf(event.userId()));
+        if (userSessions == null) {
+            return;
+        }
+        for (WebSocketSession session : userSessions.values()) {
+            Object loginSessionId = session.getAttributes().get(ProfitHandshakeInterceptor.LOGIN_SESSION_ATTRIBUTE);
+            if (loginSessionId != null && event.sessionIds().contains(loginSessionId.toString())) {
+                closeQuietly(session);
+            }
+        }
     }
 
     public void sendProfitUpdate(String userId, ProfitUpdate profitUpdate) throws Exception {

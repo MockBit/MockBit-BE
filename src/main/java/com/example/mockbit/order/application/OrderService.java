@@ -2,11 +2,12 @@ package com.example.mockbit.order.application;
 
 import com.example.mockbit.account.application.AccountService;
 import com.example.mockbit.account.application.TradingLock;
-import com.example.mockbit.account.domain.Btc;
+import com.example.mockbit.account.domain.Position;
 import com.example.mockbit.common.exception.MockBitException;
 import com.example.mockbit.common.exception.MockbitErrorCode;
-import com.example.mockbit.common.infrastructure.redis.BtcPriceStore;
+import com.example.mockbit.common.infrastructure.redis.PriceStore;
 import com.example.mockbit.common.support.AfterCommit;
+import com.example.mockbit.market.domain.Market;
 import com.example.mockbit.order.application.request.BuyLimitOrderAppRequest;
 import com.example.mockbit.order.application.request.CancelLimitOrderAppRequest;
 import com.example.mockbit.order.application.request.SellLimitOrderAppRequest;
@@ -40,7 +41,7 @@ public class OrderService {
     private final PendingSellOrders pendingSellOrders;
     private final AccountService accountService;
     private final TradingLock tradingLock;
-    private final BtcPriceStore btcPriceStore;
+    private final PriceStore priceStore;
 
     /**
      * 지정가 매수: 증거금을 먼저 차감해 두고, 시세가 주문 가격에 닿으면 체결한다.
@@ -48,22 +49,24 @@ public class OrderService {
      */
     @Transactional
     public BuyLimitOrderAppResponse executeBuyLimitOrder(Long userId, BuyLimitOrderAppRequest request) {
+        Market market = Market.from(request.symbol());
         BigDecimal margin = OrderValidator.positiveAmount(request.orderPrice());
         OrderValidator.positiveAmount(request.price());
         int leverage = OrderValidator.leverage(request.leverage());
         String position = OrderValidator.position(request.position());
         String sellOrBuy = OrderValidator.side(request.sellOrBuy(), Order.BUY);
 
-        tradingLock.acquire(userId);
-        BigDecimal currentBtcPrice = btcPriceStore.getCurrentPrice();
-        accountService.validatePositionOpenable(userId, position);
+        tradingLock.lockAccount(userId);
+        BigDecimal currentPrice = priceStore.getCurrentPrice(market);
+        accountService.validatePositionOpenable(userId, market, position);
         accountService.reserveMargin(userId, margin);
 
         Order order = Order.builder()
+                .symbol(market.symbol())
                 .price(request.price())
                 .userId(userId)
                 .orderedAt(String.valueOf(Instant.now()))
-                .btcPrice(currentBtcPrice.toPlainString())
+                .marketPrice(currentPrice.toPlainString())
                 .orderPrice(request.orderPrice())
                 .leverage(leverage)
                 .position(position)
@@ -76,29 +79,31 @@ public class OrderService {
     }
 
     /**
-     * 지정가 매도: 원화는 건드리지 않고 주문만 등록한다.
+     * 지정가 매도: 잔고는 건드리지 않고 주문만 등록한다.
      * 주문한 수량은 체결되거나 취소될 때까지 다른 매도에 쓸 수 없다.
      */
     @Transactional
     public SellLimitOrderAppResponse executeSellLimitOrder(Long userId, SellLimitOrderAppRequest request) {
-        BigDecimal btcAmount = OrderValidator.positiveAmount(request.btcAmount());
+        Market market = Market.from(request.symbol());
+        BigDecimal quantity = OrderValidator.positiveAmount(request.quantity());
         BigDecimal limitPrice = OrderValidator.positiveAmount(request.price());
         String sellOrBuy = OrderValidator.side(request.sellOrBuy(), Order.SELL);
 
-        Btc btc = tradingLock.acquire(userId).btc();
-        pendingSellOrders.validateSellable(userId, btc, btcAmount);
-        BigDecimal currentBtcPrice = btcPriceStore.getCurrentPrice();
+        Position position = tradingLock.acquire(userId, market).position();
+        pendingSellOrders.validateSellable(userId, position, quantity);
+        BigDecimal currentPrice = priceStore.getCurrentPrice(market);
 
         Order order = Order.builder()
+                .symbol(market.symbol())
                 .price(request.price())
                 .userId(userId)
                 .orderedAt(String.valueOf(Instant.now()))
-                .btcPrice(currentBtcPrice.toPlainString())
-                .orderPrice(btcAmount.multiply(limitPrice).setScale(0, RoundingMode.HALF_UP).toPlainString())
+                .marketPrice(currentPrice.toPlainString())
+                .orderPrice(quantity.multiply(limitPrice).setScale(0, RoundingMode.HALF_UP).toPlainString())
                 .leverage(1)
-                .position(btc.getPosition())
+                .position(position.getSide())
                 .sellOrBuy(sellOrBuy)
-                .btcAmount(btcAmount.toPlainString())
+                .quantity(quantity.toPlainString())
                 .build();
         register(order);
 
@@ -128,7 +133,7 @@ public class OrderService {
             throw new MockBitException(MockbitErrorCode.USER_ID_NOT_EQUALS_ORDER);
         }
 
-        tradingLock.acquire(userId);
+        tradingLock.lockAccount(userId);
         // 그 사이 체결된 주문이면 지울 것이 없다.
         if (!limitOrderRepository.delete(order)) {
             throw new MockBitException(MockbitErrorCode.NO_ORDER_RESOURCE);

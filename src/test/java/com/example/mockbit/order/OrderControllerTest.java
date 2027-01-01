@@ -12,6 +12,7 @@ import com.example.mockbit.order.application.response.PendingLimitOrdersAppRespo
 import com.example.mockbit.order.application.response.SellLimitOrderAppResponse;
 import com.example.mockbit.order.domain.Order;
 import com.example.mockbit.order.presentation.OrderController;
+import com.example.mockbit.support.InMemoryLoginSessionStore;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,7 +36,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(OrderController.class)
-@Import(AuthConfig.class)
+@Import({AuthConfig.class, InMemoryLoginSessionStore.class})
 class OrderControllerTest {
 
     private static final Long USER_ID = 1L;
@@ -56,7 +57,7 @@ class OrderControllerTest {
     private Order pendingOrder() {
         return Order.builder()
                 .id("7").price("95000000").userId(USER_ID).orderedAt("2025-01-01T00:00:00Z")
-                .btcPrice("100000000").orderPrice("1000000").leverage(10).position("LONG").sellOrBuy("BUY")
+                .marketPrice("100000000").orderPrice("1000000").leverage(10).position("LONG").sellOrBuy("BUY")
                 .build();
     }
 
@@ -74,7 +75,7 @@ class OrderControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value("7"))
                 .andExpect(jsonPath("$.price").value("95000000"))
-                .andExpect(jsonPath("$.btcPrice").value("100000000"));
+                .andExpect(jsonPath("$.marketPrice").value("100000000"));
     }
 
     @Test
@@ -86,7 +87,7 @@ class OrderControllerTest {
                         .cookie(loginCookie())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"price":"110000000","btcAmount":"0.1","position":"LONG","sellOrBuy":"SELL"}
+                                {"price":"110000000","quantity":"0.1","position":"LONG","sellOrBuy":"SELL"}
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value("7"));
@@ -146,5 +147,26 @@ class OrderControllerTest {
         mockMvc.perform(get("/api/limit/orders/pending/orders"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.errorCode").value("ONLY_FOR_MEMBER"));
+    }
+
+    @Test
+    void 토큰이_틀리면_로그인이_필요하다고_답한다() throws Exception {
+        mockMvc.perform(get("/api/limit/orders/pending/orders").cookie(new Cookie(authService.getTokenName(), "broken")))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("ONLY_FOR_MEMBER"));
+
+        verifyNoInteractions(orderService);
+    }
+
+    @Test
+    void 로그아웃했거나_끊긴_로그인의_토큰이면_로그인이_만료됐다고_알린다() throws Exception {
+        Cookie cookie = loginCookie();
+        authService.logout(cookie.getValue());
+
+        mockMvc.perform(get("/api/limit/orders/pending/orders").cookie(cookie))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("LOGIN_SESSION_EXPIRED"));
+
+        verifyNoInteractions(orderService);
     }
 }

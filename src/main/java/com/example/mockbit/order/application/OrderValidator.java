@@ -1,7 +1,7 @@
 package com.example.mockbit.order.application;
 
-import com.example.mockbit.account.domain.Btc;
 import com.example.mockbit.account.domain.MarginPolicy;
+import com.example.mockbit.account.domain.Position;
 import com.example.mockbit.common.exception.MockBitException;
 import com.example.mockbit.common.exception.MockbitErrorCode;
 
@@ -41,7 +41,7 @@ final class OrderValidator {
      * 롱/숏만 허용한다. 저장·응답에는 요청으로 받은 표기를 그대로 쓴다.
      */
     static String position(String position) {
-        if (!Btc.LONG.equalsIgnoreCase(position) && !Btc.SHORT.equalsIgnoreCase(position)) {
+        if (!Position.LONG.equalsIgnoreCase(position) && !Position.SHORT.equalsIgnoreCase(position)) {
             throw new MockBitException(MockbitErrorCode.INVALID_ORDER_TYPE);
         }
         return position;

@@ -1,7 +1,10 @@
 package com.example.mockbit.account.domain;
 
+import com.example.mockbit.market.domain.Market;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -33,6 +36,11 @@ public class RealizedProfit {
     @Column(name = "user_id", nullable = false)
     private Long userId;
 
+    /** 종목. 종목 구분이 생기기 전 기록은 기본값(BTC)으로 채워진다. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "symbol", nullable = false, columnDefinition = "varchar(20) not null default 'BTC'")
+    private Market market;
+
     @Column(nullable = false, precision = 20, scale = 8)
     private BigDecimal profitAmount;
 
@@ -52,9 +60,10 @@ public class RealizedProfit {
 
     private RealizedProfit(Long userId, ClosedPosition closed, String reason, Instant closedAt) {
         this.userId = userId;
+        this.market = closed.market();
         this.profitAmount = closed.realizedProfit();
         this.margin = closed.margin();
-        this.position = closed.position();
+        this.position = closed.side();
         this.reason = reason;
         this.closedAt = closedAt;
     }

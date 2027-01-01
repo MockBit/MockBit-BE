@@ -13,7 +13,7 @@ class LimitOrderRecordTest {
 
     private Order buyOrder() {
         return Order.builder()
-                .userId(1L).price("95000000").btcPrice("100000000").orderPrice("1000000")
+                .userId(1L).price("95000000").marketPrice("100000000").orderPrice("1000000")
                 .leverage(10).position("LONG").sellOrBuy("BUY").orderedAt("2026-12-31T00:30:00Z")
                 .build();
     }
@@ -28,12 +28,12 @@ class LimitOrderRecordTest {
         assertThat(restored.getId()).isEqualTo("42");
         assertThat(restored.getUserId()).isEqualTo(1L);
         assertThat(restored.getPrice()).isEqualTo("95000000");
-        assertThat(restored.getBtcPrice()).isEqualTo("100000000");
+        assertThat(restored.getMarketPrice()).isEqualTo("100000000");
         assertThat(restored.getOrderPrice()).isEqualTo("1000000");
         assertThat(restored.getLeverage()).isEqualTo(10);
         assertThat(restored.getPosition()).isEqualTo("LONG");
         assertThat(restored.isBuy()).isTrue();
-        assertThat(restored.getBtcAmount()).isNull();
+        assertThat(restored.getQuantity()).isNull();
         assertThat(restored.getOrderedAt()).isEqualTo("2026-12-31T00:30:00Z");
         assertThat(restored.getLimitPrice()).isEqualByComparingTo("95000000");
         assertThat(restored.getMargin()).isEqualByComparingTo("1000000");
@@ -42,8 +42,8 @@ class LimitOrderRecordTest {
     @Test
     void 매도_주문은_수량까지_보존한다() {
         Order sell = Order.builder()
-                .userId(1L).price("110000000").btcPrice("100000000").orderPrice("11000000")
-                .leverage(1).position("LONG").sellOrBuy("SELL").btcAmount("0.1")
+                .userId(1L).price("110000000").marketPrice("100000000").orderPrice("11000000")
+                .leverage(1).position("LONG").sellOrBuy("SELL").quantity("0.1")
                 .orderedAt("2026-12-31T00:30:00Z").build();
         LimitOrderRecord record = LimitOrderRecord.from(sell);
         ReflectionTestUtils.setField(record, "id", 7L);
@@ -52,7 +52,7 @@ class LimitOrderRecordTest {
 
         assertThat(restored.isSell()).isTrue();
         assertThat(restored.getSellAmount()).isEqualByComparingTo("0.1");
-        assertThat(record.getBtcAmount()).isEqualByComparingTo("0.1");
+        assertThat(record.getQuantity()).isEqualByComparingTo("0.1");
     }
 
     @Test
@@ -79,7 +79,7 @@ class LimitOrderRecordTest {
     @Test
     void 주문_당시_시세나_주문_시각이_없던_예전_주문도_옮길_수_있다() {
         Order legacy = buyOrder();
-        legacy.setBtcPrice(null);
+        legacy.setMarketPrice(null);
         legacy.setOrderedAt("알 수 없음");
 
         LimitOrderRecord record = LimitOrderRecord.from(legacy, "redis:3:알 수 없음");
@@ -88,6 +88,6 @@ class LimitOrderRecordTest {
         assertThat(record.getPriceAtOrder()).isNull();
         assertThat(record.getOrderedAt()).isNotNull();
         assertThat(record.getLegacyKey()).isEqualTo("redis:3:알 수 없음");
-        assertThat(record.toOrder().getBtcPrice()).isNull();
+        assertThat(record.toOrder().getMarketPrice()).isNull();
     }
 }

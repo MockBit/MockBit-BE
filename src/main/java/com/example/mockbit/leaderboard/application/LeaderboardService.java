@@ -1,13 +1,15 @@
 package com.example.mockbit.leaderboard.application;
 
 import com.example.mockbit.account.domain.repository.AccountRepository;
-import com.example.mockbit.account.domain.repository.BtcRepository;
-import com.example.mockbit.account.domain.repository.RealizedProfitRepository;
+import com.example.mockbit.account.domain.repository.PositionRepository;
 import com.example.mockbit.account.domain.repository.RealizedProfitRepository.UserProfitSummary;
+import com.example.mockbit.account.domain.repository.RealizedProfitRepository;
 import com.example.mockbit.leaderboard.application.response.LeaderboardAppResponse;
 import com.example.mockbit.leaderboard.application.response.LeaderboardEntryAppResponse;
+import com.example.mockbit.leaderboard.application.response.MyRankAppResponse;
 import com.example.mockbit.order.domain.Order;
 import com.example.mockbit.order.domain.repository.LimitOrderRepository;
+import com.example.mockbit.user.application.ProfileImageUrl;
 import com.example.mockbit.user.domain.User;
 import com.example.mockbit.user.domain.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +26,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -39,54 +42,79 @@ public class LeaderboardService {
 
     private final RealizedProfitRepository realizedProfitRepository;
     private final AccountRepository accountRepository;
-    private final BtcRepository btcRepository;
+    private final PositionRepository positionRepository;
     private final UserRepository userRepository;
     private final LimitOrderRepository limitOrderRepository;
     private final Clock clock;
 
+    /**
+     * @param viewerId 보는 사람. 로그아웃 상태면 null이고, 그때는 내 순위를 담지 않는다.
+     */
     @Transactional(readOnly = true)
-    public LeaderboardAppResponse getLeaderboard(LeaderboardPeriod period, LeaderboardSort sort, int limit) {
+    public LeaderboardAppResponse getLeaderboard(LeaderboardPeriod period, LeaderboardSort sort, int limit, Long viewerId) {
         ZonedDateTime startAt = period.startOf(ZonedDateTime.now(clock));
         List<UserProfitSummary> summaries = realizedProfitRepository.sumByUserSince(startAt.toInstant());
 
         Set<Long> userIds = summaries.stream().map(UserProfitSummary::getUserId).collect(Collectors.toSet());
-        Map<Long, String> nicknames = nicknamesOf(userIds);
+        Map<Long, User> users = usersOf(userIds);
         Map<Long, BigDecimal> capitals = currentCapitalsOf(userIds);
 
         List<LeaderboardEntry> ranked = summaries.stream()
-                .filter(summary -> nicknames.containsKey(summary.getUserId()))
+                .filter(summary -> users.containsKey(summary.getUserId()))
                 .map(summary -> LeaderboardEntry.of(
                         summary.getUserId(),
-                        nicknames.get(summary.getUserId()),
+                        users.get(summary.getUserId()).getNickname().getValue(),
                         summary.getProfitAmount(),
                         summary.getTradeCount(),
                         capitals.getOrDefault(summary.getUserId(), BigDecimal.ZERO)))
                 .sorted(sort.comparator())
-                .limit(Math.min(Math.max(limit, 1), MAX_LIMIT))
                 .toList();
 
+        int shown = Math.min(ranked.size(), Math.min(Math.max(limit, 1), MAX_LIMIT));
         List<LeaderboardEntryAppResponse> entries = new ArrayList<>();
-        for (int i = 0; i < ranked.size(); i++) {
-            entries.add(LeaderboardEntryAppResponse.of(i + 1, ranked.get(i)));
+        for (int i = 0; i < shown; i++) {
+            LeaderboardEntry entry = ranked.get(i);
+            entries.add(LeaderboardEntryAppResponse.of(i + 1, entry, ProfileImageUrl.of(users.get(entry.userId()))));
         }
         return new LeaderboardAppResponse(
                 period.name(),
                 sort.name(),
                 DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(startAt),
+                ranked.size(),
+                myRankOf(viewerId, ranked, users),
                 entries
         );
     }
 
-    private Map<Long, String> nicknamesOf(Set<Long> userIds) {
+    /**
+     * 내 순위는 보여 주는 개수와 상관없이 전체에서 센다.
+     * 이 기간에 닫은 포지션이 없으면 순위 없이 내 정보만 담는다.
+     */
+    private MyRankAppResponse myRankOf(Long viewerId, List<LeaderboardEntry> ranked, Map<Long, User> rankedUsers) {
+        if (viewerId == null) {
+            return null;
+        }
+        for (int i = 0; i < ranked.size(); i++) {
+            LeaderboardEntry entry = ranked.get(i);
+            if (entry.userId().equals(viewerId)) {
+                return MyRankAppResponse.ranked(i + 1, entry, ProfileImageUrl.of(rankedUsers.get(viewerId)));
+            }
+        }
+        return userRepository.findById(viewerId)
+                .map(MyRankAppResponse::unranked)
+                .orElse(null);
+    }
+
+    private Map<Long, User> usersOf(Set<Long> userIds) {
         if (userIds.isEmpty()) {
             return Map.of();
         }
         return userRepository.findAllById(userIds).stream()
-                .collect(Collectors.toMap(User::getId, user -> user.getNickname().getValue()));
+                .collect(Collectors.toMap(User::getId, Function.identity()));
     }
 
     /**
-     * 사용자별 현재 자산 = 원화 잔고 + 보유 포지션 증거금 + 미체결 지정가 매수에 묶인 증거금.
+     * 사용자별 현재 자산 = 잔고 + 모든 종목의 보유 포지션 증거금 + 미체결 지정가 매수에 묶인 증거금.
      */
     private Map<Long, BigDecimal> currentCapitalsOf(Set<Long> userIds) {
         Map<Long, BigDecimal> capitals = new HashMap<>();
@@ -95,8 +123,8 @@ public class LeaderboardService {
         }
         accountRepository.findBalancesByUserIds(userIds)
                 .forEach(row -> capitals.merge(row.getUserId(), row.getBalance(), BigDecimal::add));
-        btcRepository.findAllByUserIds(userIds)
-                .forEach(row -> capitals.merge(row.getUserId(), row.getBtc().heldMargin(), BigDecimal::add));
+        positionRepository.findAllByUserIds(userIds)
+                .forEach(row -> capitals.merge(row.getUserId(), row.getPosition().heldMargin(), BigDecimal::add));
         userIds.forEach(userId -> capitals.merge(userId, reservedMarginOf(userId), BigDecimal::add));
         return capitals;
     }

@@ -2,6 +2,7 @@ package com.example.mockbit.order.domain;
 
 import com.example.mockbit.account.domain.ClosedPosition;
 import com.example.mockbit.common.domain.BaseEntity;
+import com.example.mockbit.market.domain.Market;
 import jakarta.persistence.*;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -29,8 +30,15 @@ public class OrderResult extends BaseEntity {
     @Column(name = "user_id")
     private Long userId; // 주문자 ID -> 123
 
+    /** 종목. 종목 구분이 생기기 전 기록은 기본값(BTC)으로 채워진다. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "symbol", nullable = false, columnDefinition = "varchar(20) not null default 'BTC'")
+    private Market market;
+
+
     private String orderedAt; // 주문 시간
-    private String btcPrice; // 주문 당시 BTC 가격 -> 110,000,000
+    @Column(name = "btc_price")
+    private String marketPrice; // 주문 당시 시세 -> 110,000,000 (컬럼 이름은 예전 것을 그대로 쓴다)
     private String orderPrice; // 주문 금액 (레버리지 적용 X) -> 1,000,000
     private int leverage; // 레버리지 -> 30
     private String position; // 숏 혹은 롱 -> Long
@@ -40,8 +48,8 @@ public class OrderResult extends BaseEntity {
     @Column(length = 20)
     private String orderType; // MARKET, LIMIT, LIQUIDATION, TAKE_PROFIT, STOP_LOSS
 
-    @Column(precision = 18, scale = 8)
-    private BigDecimal btcAmount; // 체결 수량
+    @Column(name = "btc_amount", precision = 18, scale = 8)
+    private BigDecimal quantity; // 체결 수량 (컬럼 이름은 예전 것을 그대로 쓴다)
 
     @Column(precision = 20, scale = 8)
     private BigDecimal margin; // 진입: 넣은 증거금 / 매도·청산: 닫은 수량에 묶여 있던 증거금
@@ -49,11 +57,12 @@ public class OrderResult extends BaseEntity {
     @Column(precision = 20, scale = 8)
     private BigDecimal realizedProfit; // 매도·청산의 실현 손익. 진입에는 없다.
 
-    public OrderResult(Long userId, String price, String orderedAt, String btcPrice, String orderPrice, int leverage, String position, String sellOrBuy) {
+    public OrderResult(Long userId, Market market, String price, String orderedAt, String marketPrice, String orderPrice, int leverage, String position, String sellOrBuy) {
         this.userId = userId;
+        this.market = market;
         this.price = price;
         this.orderedAt = orderedAt;
-        this.btcPrice = btcPrice;
+        this.marketPrice = marketPrice;
         this.orderPrice = orderPrice;
         this.leverage = leverage;
         this.position = position;
@@ -63,9 +72,10 @@ public class OrderResult extends BaseEntity {
     public static OrderResult fromOrder(Order order) {
         return new OrderResult(
                 order.getUserId(),
+                order.getMarket(),
                 order.getPrice(),
                 order.getOrderedAt(),
-                order.getBtcPrice(),
+                order.getMarketPrice(),
                 order.getOrderPrice(),
                 order.getLeverage(),
                 order.getPosition(),
@@ -74,9 +84,9 @@ public class OrderResult extends BaseEntity {
     }
 
     /** 진입 체결 내용을 남긴다. */
-    public void recordOpen(String orderType, BigDecimal btcAmount, BigDecimal margin) {
+    public void recordOpen(String orderType, BigDecimal quantity, BigDecimal margin) {
         this.orderType = orderType;
-        this.btcAmount = btcAmount;
+        this.quantity = quantity;
         this.margin = margin;
         this.realizedProfit = null;
     }
@@ -84,7 +94,7 @@ public class OrderResult extends BaseEntity {
     /** 매도·강제 청산 체결 내용을 남긴다. */
     public void recordClose(String orderType, ClosedPosition closed) {
         this.orderType = orderType;
-        this.btcAmount = closed.btcAmount();
+        this.quantity = closed.quantity();
         this.margin = closed.margin();
         this.realizedProfit = closed.realizedProfit();
     }

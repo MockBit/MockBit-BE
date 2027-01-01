@@ -10,6 +10,7 @@ import com.example.mockbit.order.application.request.SellMarketOrderAppRequest;
 import com.example.mockbit.order.application.response.BuyMarketOrderAppResponse;
 import com.example.mockbit.order.application.response.SellMarketOrderAppResponse;
 import com.example.mockbit.order.presentation.OrderResultController;
+import com.example.mockbit.support.InMemoryLoginSessionStore;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,7 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(OrderResultController.class)
-@Import(AuthConfig.class)
+@Import({AuthConfig.class, InMemoryLoginSessionStore.class})
 class OrderResultControllerTest {
 
     private static final Long USER_ID = 1L;
@@ -50,7 +51,7 @@ class OrderResultControllerTest {
     void 로그인한_사용자의_시장가_매수_요청을_처리한다() throws Exception {
         when(orderResultService.executeBuyMarketOrder(eq(USER_ID), any(BuyMarketOrderAppRequest.class)))
                 .thenReturn(new BuyMarketOrderAppResponse(
-                        10L, "100000000", USER_ID, "2025-01-01T00:00:00Z", "100000000", "1000000", 10, "LONG", "BUY"));
+                        10L, "BTC", "100000000", USER_ID, "2025-01-01T00:00:00Z", "100000000", "1000000", 10, "LONG", "BUY"));
 
         mockMvc.perform(post("/api/market/orders/buy")
                         .cookie(loginCookie())
@@ -71,13 +72,13 @@ class OrderResultControllerTest {
     void 로그인한_사용자의_시장가_매도_요청을_처리한다() throws Exception {
         when(orderResultService.executeSellMarketOrder(eq(USER_ID), any(SellMarketOrderAppRequest.class)))
                 .thenReturn(new SellMarketOrderAppResponse(
-                        11L, "100000000", USER_ID, "2025-01-01T00:00:00Z", "100000000", "10000000", 0, "LONG", "SELL"));
+                        11L, "BTC", "100000000", USER_ID, "2025-01-01T00:00:00Z", "100000000", "10000000", 0, "LONG", "SELL"));
 
         mockMvc.perform(post("/api/market/orders/sell")
                         .cookie(loginCookie())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"btcAmount":"0.1","position":"LONG","sellOrBuy":"SELL"}
+                                {"quantity":"0.1","position":"LONG","sellOrBuy":"SELL"}
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.orderPrice").value("10000000"))

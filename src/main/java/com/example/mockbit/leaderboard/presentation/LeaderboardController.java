@@ -1,5 +1,6 @@
 package com.example.mockbit.leaderboard.presentation;
 
+import com.example.mockbit.common.auth.Login;
 import com.example.mockbit.common.exception.MockBitException;
 import com.example.mockbit.common.exception.MockbitErrorCode;
 import com.example.mockbit.leaderboard.application.LeaderboardPeriod;
@@ -20,17 +21,19 @@ public class LeaderboardController {
 
     private final LeaderboardService leaderboardService;
 
-    /** 로그인 없이 볼 수 있다. */
+    /** 로그인 없이 볼 수 있다. 로그인한 상태면 내 순위도 함께 담는다. */
     @GetMapping
     public ResponseEntity<LeaderboardAppResponse> leaderboard(
             @RequestParam(defaultValue = "DAILY") String period,
             @RequestParam(defaultValue = "PROFIT_RATE") String sort,
-            @RequestParam(required = false) String limit
+            @RequestParam(required = false) String limit,
+            @Login(required = false) Long userId
     ) {
         LeaderboardAppResponse response = leaderboardService.getLeaderboard(
                 LeaderboardPeriod.from(period),
                 LeaderboardSort.from(sort),
-                parseLimit(limit)
+                parseLimit(limit),
+                userId
         );
         return ResponseEntity.ok(response);
     }

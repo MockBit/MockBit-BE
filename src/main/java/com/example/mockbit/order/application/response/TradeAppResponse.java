@@ -11,18 +11,20 @@ import java.math.RoundingMode;
  *
  * @param executedAt     체결 시각(UTC, ISO-8601)
  * @param orderType      MARKET, LIMIT, LIQUIDATION, TAKE_PROFIT, STOP_LOSS. 이 값이 생기기 전 기록은 null(강제 청산은 그때도 구분된다)
- * @param margin         진입: 넣은 증거금 / 매도·청산: 닫은 수량에 묶여 있던 증거금(원)
+ * @param symbol         종목 기호 (BTC 등)
+ * @param margin         진입: 넣은 증거금 / 매도·청산: 닫은 수량에 묶여 있던 증거금
  * @param leverage       진입일 때만 값이 있다
- * @param realizedProfit 매도·청산일 때만 값이 있다(원)
+ * @param realizedProfit 매도·청산일 때만 값이 있다
  */
 public record TradeAppResponse(
         Long id,
+        String symbol,
         String executedAt,
         String orderType,
         String sellOrBuy,
         String position,
         String price,
-        String btcAmount,
+        String quantity,
         String margin,
         Integer leverage,
         String realizedProfit
@@ -34,15 +36,16 @@ public record TradeAppResponse(
         boolean isBuy = Order.BUY.equalsIgnoreCase(result.getSellOrBuy());
         return new TradeAppResponse(
                 result.getId(),
+                result.getMarket().symbol(),
                 result.getCreatedAt() != null ? result.getCreatedAt().toString() : result.getOrderedAt(),
                 orderTypeOf(result),
                 upper(result.getSellOrBuy()),
                 upper(result.getPosition()),
                 result.getPrice(),
-                result.getBtcAmount() == null ? null : result.getBtcAmount().toPlainString(),
-                wholeWon(marginOf(result, isBuy)),
+                result.getQuantity() == null ? null : result.getQuantity().toPlainString(),
+                whole(marginOf(result, isBuy)),
                 isBuy ? result.getLeverage() : null,
-                wholeWon(result.getRealizedProfit())
+                whole(result.getRealizedProfit())
         );
     }
 
@@ -68,7 +71,7 @@ public record TradeAppResponse(
         }
     }
 
-    private static String wholeWon(BigDecimal value) {
+    private static String whole(BigDecimal value) {
         return value == null ? null : value.setScale(0, RoundingMode.HALF_UP).toPlainString();
     }
 

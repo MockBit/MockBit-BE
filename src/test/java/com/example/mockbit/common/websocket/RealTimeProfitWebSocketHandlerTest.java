@@ -1,5 +1,6 @@
 package com.example.mockbit.common.websocket;
 
+import com.example.mockbit.common.auth.application.LoginSessionsExpiredEvent;
 import com.example.mockbit.common.infrastructure.websocket.ProfitHandshakeInterceptor;
 import com.example.mockbit.common.infrastructure.websocket.ProfitUpdate;
 import com.example.mockbit.common.infrastructure.websocket.RealTimeProfitWebSocketHandler;
@@ -17,6 +18,7 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -40,6 +42,13 @@ class RealTimeProfitWebSocketHandlerTest {
         when(session.getAttributes()).thenReturn(attributes);
         when(session.getId()).thenReturn(sessionId);
         when(session.isOpen()).thenReturn(true);
+        return session;
+    }
+
+    /** 로그인 세션 loginSessionId로 연 연결 */
+    private WebSocketSession session(String sessionId, String userId, String loginSessionId) {
+        WebSocketSession session = session(sessionId, userId);
+        session.getAttributes().put(ProfitHandshakeInterceptor.LOGIN_SESSION_ATTRIBUTE, loginSessionId);
         return session;
     }
 
@@ -172,5 +181,84 @@ class RealTimeProfitWebSocketHandlerTest {
         handler.afterConnectionEstablished(broken);
 
         handler.sendNotification(1L, TradeNotification.of("LIMIT_FILLED", "체결", null));
+    }
+
+    @Test
+    void 로그인이_끊기면_그_로그인으로_연_연결만_닫는다() throws Exception {
+        WebSocketSession phone = session("s1", "1", "login-phone");
+        WebSocketSession phoneSecondTab = session("s2", "1", "login-phone");
+        WebSocketSession laptop = session("s3", "1", "login-laptop");
+        handler.afterConnectionEstablished(phone);
+        handler.afterConnectionEstablished(phoneSecondTab);
+        handler.afterConnectionEstablished(laptop);
+
+        handler.closeConnectionsOf(new LoginSessionsExpiredEvent(1L, Set.of("login-phone")));
+
+        verify(phone).close(CloseStatus.POLICY_VIOLATION);
+        verify(phoneSecondTab).close(CloseStatus.POLICY_VIOLATION);
+        verify(laptop, never()).close(any());
+    }
+
+    @Test
+    void 여러_로그인이_한꺼번에_끊기면_그_연결을_모두_닫는다() throws Exception {
+        WebSocketSession phone = session("s1", "1", "login-phone");
+        WebSocketSession laptop = session("s2", "1", "login-laptop");
+        WebSocketSession current = session("s3", "1", "login-current");
+        handler.afterConnectionEstablished(phone);
+        handler.afterConnectionEstablished(laptop);
+        handler.afterConnectionEstablished(current);
+
+        handler.closeConnectionsOf(new LoginSessionsExpiredEvent(1L, Set.of("login-phone", "login-laptop")));
+
+        verify(phone).close(CloseStatus.POLICY_VIOLATION);
+        verify(laptop).close(CloseStatus.POLICY_VIOLATION);
+        verify(current, never()).close(any());
+    }
+
+    @Test
+    void 다른_사용자의_연결은_세션_번호가_같아도_닫지_않는다() throws Exception {
+        WebSocketSession mine = session("s1", "1", "login-a");
+        WebSocketSession others = session("s2", "2", "login-a");
+        handler.afterConnectionEstablished(mine);
+        handler.afterConnectionEstablished(others);
+
+        handler.closeConnectionsOf(new LoginSessionsExpiredEvent(1L, Set.of("login-a")));
+
+        verify(mine).close(CloseStatus.POLICY_VIOLATION);
+        verify(others, never()).close(any());
+    }
+
+    @Test
+    void 연결이_없는_사용자의_로그인이_끊겨도_아무_일도_없다() throws Exception {
+        WebSocketSession others = session("s1", "2", "login-a");
+        handler.afterConnectionEstablished(others);
+
+        handler.closeConnectionsOf(new LoginSessionsExpiredEvent(1L, Set.of("login-a")));
+
+        verify(others, never()).close(any());
+        assertThat(handler.connectionCount("2")).isEqualTo(1);
+    }
+
+    @Test
+    void 로그인_세션을_모르는_연결은_로그인이_끊겨도_닫지_않는다() throws Exception {
+        WebSocketSession unknown = session("s1", "1");
+        handler.afterConnectionEstablished(unknown);
+
+        handler.closeConnectionsOf(new LoginSessionsExpiredEvent(1L, Set.of("login-a")));
+
+        verify(unknown, never()).close(any());
+    }
+
+    @Test
+    void 이미_닫힌_연결을_닫다가_실패해도_나머지_연결은_닫는다() throws Exception {
+        WebSocketSession broken = session("s1", "1", "login-a");
+        WebSocketSession fine = session("s2", "1", "login-a");
+        doThrow(new IOException("이미 닫힘")).when(broken).close(any());
+        handler.afterConnectionEstablished(broken);
+        handler.afterConnectionEstablished(fine);
+
+        handler.closeConnectionsOf(new LoginSessionsExpiredEvent(1L, Set.of("login-a")));
+
+        verify(fine).close(CloseStatus.POLICY_VIOLATION);
     }
 }

@@ -10,6 +10,7 @@ import com.example.mockbit.order.application.response.TradeAppResponse;
 import com.example.mockbit.order.application.response.TradeHistoryAppResponse;
 import com.example.mockbit.order.application.response.TradeStatsAppResponse;
 import com.example.mockbit.order.presentation.TradeHistoryController;
+import com.example.mockbit.support.InMemoryLoginSessionStore;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,7 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(TradeHistoryController.class)
-@Import(AuthConfig.class)
+@Import({AuthConfig.class, InMemoryLoginSessionStore.class})
 class TradeHistoryControllerTest {
 
     private static final Long USER_ID = 1L;
@@ -114,9 +115,9 @@ class TradeHistoryControllerTest {
 
     private TradeHistoryAppResponse history() {
         return new TradeHistoryAppResponse(0, 20, 2, 1, false, List.of(
-                new TradeAppResponse(41L, "2026-12-30T00:15:10Z", "MARKET", "SELL", "LONG",
+                new TradeAppResponse(41L, "BTC", "2026-12-30T00:15:10Z", "MARKET", "SELL", "LONG",
                         "65175000", "0.15337423", "1000000", null, "-3834"),
-                new TradeAppResponse(40L, "2026-12-30T00:14:02Z", "MARKET", "BUY", "LONG",
+                new TradeAppResponse(40L, "BTC", "2026-12-30T00:14:02Z", "MARKET", "BUY", "LONG",
                         "65200000", "0.15337423", "1000000", 10, null)
         ));
     }

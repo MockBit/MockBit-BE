@@ -1,6 +1,7 @@
 package com.example.mockbit.order;
 
 import com.example.mockbit.account.domain.ClosedPosition;
+import com.example.mockbit.market.domain.Market;
 import com.example.mockbit.order.application.response.TradeAppResponse;
 import com.example.mockbit.order.domain.OrderResult;
 import org.junit.jupiter.api.Test;
@@ -16,7 +17,7 @@ class TradeAppResponseTest {
     private static final String ORDERED_AT = "2026-12-30T00:00:00Z";
 
     private OrderResult result(String price, String orderPrice, int leverage, String position, String sellOrBuy) {
-        return new OrderResult(1L, price, ORDERED_AT, price, orderPrice, leverage, position, sellOrBuy);
+        return new OrderResult(1L, Market.BTC, price, ORDERED_AT, price, orderPrice, leverage, position, sellOrBuy);
     }
 
     @Test
@@ -30,7 +31,7 @@ class TradeAppResponseTest {
         assertThat(response.sellOrBuy()).isEqualTo("BUY");
         assertThat(response.position()).isEqualTo("LONG");
         assertThat(response.price()).isEqualTo("100000000");
-        assertThat(response.btcAmount()).isEqualTo("0.10000000");
+        assertThat(response.quantity()).isEqualTo("0.10000000");
         assertThat(response.margin()).isEqualTo("1000000");
         assertThat(response.leverage()).isEqualTo(10);
         assertThat(response.realizedProfit()).isNull();
@@ -39,14 +40,14 @@ class TradeAppResponseTest {
     @Test
     void 매도_기록은_실현_손익을_원_단위로_보여_주고_레버리지는_없다() {
         OrderResult exit = result("95000000", "9500000", 0, "LONG", "SELL");
-        exit.recordClose(OrderResult.LIMIT, new ClosedPosition(
+        exit.recordClose(OrderResult.LIMIT, new ClosedPosition(Market.BTC, 
                 "LONG", new BigDecimal("0.10000000"), new BigDecimal("1000000.4"), new BigDecimal("499999.9")));
 
         TradeAppResponse response = TradeAppResponse.of(exit);
 
         assertThat(response.orderType()).isEqualTo("LIMIT");
         assertThat(response.sellOrBuy()).isEqualTo("SELL");
-        assertThat(response.btcAmount()).isEqualTo("0.10000000");
+        assertThat(response.quantity()).isEqualTo("0.10000000");
         assertThat(response.margin()).isEqualTo("1000000");
         assertThat(response.leverage()).isNull();
         assertThat(response.realizedProfit()).isEqualTo("-500001"); // 499,999.9 - 1,000,000.4 = -500,000.5
@@ -55,7 +56,7 @@ class TradeAppResponseTest {
     @Test
     void 강제_청산_기록은_증거금_전부가_손실이다() {
         OrderResult liquidation = result("90000000", "NONE", 0, "LONG", "SELL");
-        liquidation.recordClose(OrderResult.LIQUIDATION, new ClosedPosition(
+        liquidation.recordClose(OrderResult.LIQUIDATION, new ClosedPosition(Market.BTC, 
                 "LONG", new BigDecimal("0.1"), new BigDecimal("1000000"), BigDecimal.ZERO));
 
         TradeAppResponse response = TradeAppResponse.of(liquidation);
@@ -82,7 +83,7 @@ class TradeAppResponseTest {
         assertThat(response.orderType()).isNull();
         assertThat(response.sellOrBuy()).isEqualTo("BUY");
         assertThat(response.position()).isEqualTo("LONG");
-        assertThat(response.btcAmount()).isNull();
+        assertThat(response.quantity()).isNull();
         assertThat(response.margin()).isEqualTo("1000000");
         assertThat(response.leverage()).isEqualTo(10);
         assertThat(response.realizedProfit()).isNull();
@@ -96,7 +97,7 @@ class TradeAppResponseTest {
 
         assertThat(sell.orderType()).isNull();
         assertThat(sell.margin()).isNull();
-        assertThat(sell.btcAmount()).isNull();
+        assertThat(sell.quantity()).isNull();
         assertThat(sell.realizedProfit()).isNull();
         assertThat(sell.leverage()).isNull();
         assertThat(liquidation.orderType()).isEqualTo("LIQUIDATION");

@@ -1,5 +1,6 @@
 package com.example.mockbit.order;
 
+import com.example.mockbit.market.domain.Market;
 import com.example.mockbit.order.domain.Order;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -7,11 +8,12 @@ import org.junit.jupiter.api.Test;
 import java.math.BigDecimal;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class OrderTest {
 
     private static Order orderAt(String limitPrice, String priceAtOrder) {
-        return Order.builder().id("1").price(limitPrice).btcPrice(priceAtOrder).build();
+        return Order.builder().id("1").price(limitPrice).marketPrice(priceAtOrder).build();
     }
 
     @Test
@@ -56,7 +58,7 @@ class OrderTest {
 
     @Test
     void 매도_수량이_없는_주문은_주문_금액과_주문가로_수량을_계산한다() {
-        Order withAmount = Order.builder().price("110000000").orderPrice("11000000").btcAmount("0.1").build();
+        Order withAmount = Order.builder().price("110000000").orderPrice("11000000").quantity("0.1").build();
         Order withoutAmount = Order.builder().price("110000000").orderPrice("11000000").build();
 
         assertThat(withAmount.getSellAmount()).isEqualByComparingTo("0.1");
@@ -68,8 +70,8 @@ class OrderTest {
         ObjectMapper objectMapper = new ObjectMapper();
         Order order = Order.builder()
                 .id("7").price("110000000").userId(1L).orderedAt("2025-01-01T00:00:00Z")
-                .btcPrice("100000000").orderPrice("11000000").leverage(1)
-                .position("LONG").sellOrBuy("SELL").btcAmount("0.1")
+                .marketPrice("100000000").orderPrice("11000000").leverage(1)
+                .position("LONG").sellOrBuy("SELL").quantity("0.1")
                 .build();
 
         String json = objectMapper.writeValueAsString(order);
@@ -82,13 +84,53 @@ class OrderTest {
     void 이전_형식으로_저장된_주문도_읽을_수_있다() throws Exception {
         String legacyJson = """
                 {"id":"3","price":"95000000","userId":1,"orderedAt":"2025-01-01T00:00:00Z",
-                 "btcPrice":"100000000","orderPrice":"1000000","leverage":10,"position":"Long","sellOrBuy":"Buy"}
+                 "marketPrice":"100000000","orderPrice":"1000000","leverage":10,"position":"Long","sellOrBuy":"Buy"}
                 """;
 
         Order order = new ObjectMapper().readValue(legacyJson, Order.class);
 
         assertThat(order.isBuy()).isTrue();
-        assertThat(order.getBtcAmount()).isNull();
+        assertThat(order.getQuantity()).isNull();
         assertThat(order.getMargin()).isEqualByComparingTo("1000000");
+    }
+
+    @Test
+    void 종목_구분이_생기기_전의_JSON도_읽는다() throws Exception {
+        String legacyJson = """
+                {"id":"7","price":"95000000","userId":1,"orderedAt":"2025-01-01T00:00:00Z",
+                 "btcPrice":"100000000","orderPrice":"9500000","leverage":1,"position":"LONG",
+                 "sellOrBuy":"SELL","btcAmount":"0.1"}
+                """;
+
+        Order order = new com.fasterxml.jackson.databind.ObjectMapper().readValue(legacyJson, Order.class);
+
+        assertThat(order.getMarket()).isEqualTo(Market.BTC);
+        assertThat(order.getMarketPrice()).isEqualTo("100000000");
+        assertThat(order.getQuantity()).isEqualTo("0.1");
+        assertThat(order.getSellAmount()).isEqualByComparingTo("0.1");
+    }
+
+    @Test
+    void 종목_기호와_새_이름으로_저장하고_다시_읽는다() throws Exception {
+        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        Order order = Order.builder()
+                .id("8").symbol("BTC").price("95000000").marketPrice("100000000").orderPrice("9500000")
+                .userId(1L).leverage(1).position("LONG").sellOrBuy("SELL").quantity("0.1")
+                .build();
+
+        String json = mapper.writeValueAsString(order);
+
+        assertThat(json).contains("\"symbol\":\"BTC\"", "\"marketPrice\":\"100000000\"", "\"quantity\":\"0.1\"")
+                .doesNotContain("btcPrice", "btcAmount", "\"market\"");
+        assertThat(mapper.readValue(json, Order.class)).isEqualTo(order);
+    }
+
+    @Test
+    void 지원하지_않는_종목의_주문은_다른_종목으로_취급하지_않는다() {
+        Order order = Order.builder().symbol("NOPE").build();
+
+        assertThatThrownBy(order::getMarket)
+                .isInstanceOf(com.example.mockbit.common.exception.MockBitException.class)
+                .extracting("errorCode").isEqualTo(com.example.mockbit.common.exception.MockbitErrorCode.UNSUPPORTED_MARKET);
     }
 }

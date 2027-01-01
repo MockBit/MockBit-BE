@@ -1,15 +1,16 @@
 package com.example.mockbit.order;
 
 import com.example.mockbit.account.application.AccountService;
-import com.example.mockbit.account.application.BtcService;
+import com.example.mockbit.account.application.PositionTickService;
 import com.example.mockbit.account.application.TradingLock;
 import com.example.mockbit.account.domain.Account;
-import com.example.mockbit.account.domain.Btc;
 import com.example.mockbit.account.domain.ClosedPosition;
+import com.example.mockbit.account.domain.Position;
 import com.example.mockbit.common.exception.MockBitException;
 import com.example.mockbit.common.exception.MockbitErrorCode;
-import com.example.mockbit.common.infrastructure.redis.BtcPriceStore;
+import com.example.mockbit.common.infrastructure.redis.PriceStore;
 import com.example.mockbit.common.infrastructure.redis.RedisService;
+import com.example.mockbit.market.domain.Market;
 import com.example.mockbit.order.application.OrderResultService;
 import com.example.mockbit.order.application.PendingLimitOrderBook;
 import com.example.mockbit.order.application.PendingSellOrders;
@@ -49,7 +50,8 @@ import static org.mockito.Mockito.verifyNoInteractions;
 class OrderResultServiceTest {
 
     private static final Long USER_ID = 1L;
-    private static final String CURRENT_PRICE_KEY = "current-btc-price";
+    private static final String CURRENT_PRICE_KEY = "current-price:BTC";
+    private static final String CURRENT_PRICE_TIME_KEY = "current-price-time:BTC";
 
     @Mock
     private OrderResultRepository orderResultRepository;
@@ -58,7 +60,7 @@ class OrderResultServiceTest {
     private AccountService accountService;
 
     @Mock
-    private BtcService btcService;
+    private PositionTickService positionTickService;
 
     @Mock
     private RedisService redisService;
@@ -73,30 +75,33 @@ class OrderResultServiceTest {
     private LimitOrderEventPublisher limitOrderEventPublisher;
 
     private InMemoryLimitOrderRepository limitOrderRepository;
-    private Btc btc;
+    private Position btc;
     private OrderResultService orderResultService;
 
     @BeforeEach
     void setUp() {
         // 현재가는 실제 운영과 같이 Redis에 문자열로 들어 있다.
         lenient().when(redisService.getData(CURRENT_PRICE_KEY)).thenReturn("100000000");
-        lenient().when(accountService.buyAtMarket(any(), any(), any(), anyInt(), any()))
+        // 방금 받은 시세다. 오래된 시세로는 주문을 받지 않는다.
+        lenient().when(redisService.getData(CURRENT_PRICE_TIME_KEY))
+                .thenAnswer(invocation -> String.valueOf(System.currentTimeMillis()));
+        lenient().when(accountService.buyAtMarket(any(), any(Market.class), any(), any(), anyInt(), any()))
                 .thenReturn(new BigDecimal("0.10000000"));
-        lenient().when(accountService.openReservedPosition(any(), any(), any(), anyInt(), any()))
+        lenient().when(accountService.openReservedPosition(any(), any(Market.class), any(), any(), anyInt(), any()))
                 .thenReturn(new BigDecimal("0.10526316"));
         // 증거금 100만이 묶인 0.1 BTC를 닫아 110만을 돌려받은 경우
-        lenient().when(accountService.closePosition(any(), any(), any(), any()))
-                .thenReturn(new ClosedPosition(
+        lenient().when(accountService.closePosition(any(), any(Market.class), any(), any(), any()))
+                .thenReturn(new ClosedPosition(Market.BTC, 
                         "LONG", new BigDecimal("0.1"), new BigDecimal("1000000"), new BigDecimal("1100000")));
         limitOrderRepository = new InMemoryLimitOrderRepository();
-        btc = new Btc(null);
-        lenient().when(tradingLock.acquire(USER_ID))
+        btc = new Position(null, Market.BTC);
+        lenient().when(tradingLock.acquire(USER_ID, Market.BTC))
                 .thenAnswer(invocation -> new TradingLock.LockedAccount(new Account(null), btc));
         orderResultService = new OrderResultService(
                 orderResultRepository, limitOrderRepository,
                 new PendingSellOrders(limitOrderRepository, new PendingLimitOrderBook(), limitOrderEventPublisher),
-                accountService, btcService, tradingLock, tradeNotifier,
-                new BtcPriceStore(redisService, CURRENT_PRICE_KEY));
+                accountService, positionTickService, tradingLock, tradeNotifier,
+                new PriceStore(redisService, java.time.Clock.systemUTC()));
     }
 
     private void holdLong() {
@@ -105,17 +110,17 @@ class OrderResultServiceTest {
 
     private Order pendingBuy() {
         Order order = Order.builder()
-                .userId(USER_ID).price("95000000").btcPrice("100000000")
+                .userId(USER_ID).price("95000000").marketPrice("100000000")
                 .orderPrice("1000000").leverage(10).position("LONG").sellOrBuy("BUY")
                 .build();
         limitOrderRepository.save(order);
         return order;
     }
 
-    private Order pendingSell(String btcAmount) {
+    private Order pendingSell(String quantity) {
         Order order = Order.builder()
-                .userId(USER_ID).price("110000000").btcPrice("100000000")
-                .orderPrice("11000000").leverage(1).position("LONG").sellOrBuy("SELL").btcAmount(btcAmount)
+                .userId(USER_ID).price("110000000").marketPrice("100000000")
+                .orderPrice("11000000").leverage(1).position("LONG").sellOrBuy("SELL").quantity(quantity)
                 .build();
         limitOrderRepository.save(order);
         return order;
@@ -130,13 +135,13 @@ class OrderResultServiceTest {
     @Test
     void 시장가_매수는_현재가로_체결하고_체결_내역을_남긴다() {
         BuyMarketOrderAppResponse response = orderResultService.executeBuyMarketOrder(
-                USER_ID, new BuyMarketOrderAppRequest("1000000", 10, "LONG", "BUY"));
+                USER_ID, new BuyMarketOrderAppRequest(null, "1000000", 10, "LONG", "BUY"));
 
         verify(accountService).buyAtMarket(
-                USER_ID, new BigDecimal("1000000"), new BigDecimal("100000000"), 10, "LONG");
+                USER_ID, Market.BTC, new BigDecimal("1000000"), new BigDecimal("100000000"), 10, "LONG");
         OrderResult saved = savedResult();
         assertThat(saved.getOrderType()).isEqualTo(OrderResult.MARKET);
-        assertThat(saved.getBtcAmount()).isEqualByComparingTo("0.1");
+        assertThat(saved.getQuantity()).isEqualByComparingTo("0.1");
         assertThat(saved.getMargin()).isEqualByComparingTo("1000000");
         assertThat(saved.getRealizedProfit()).isNull();
         assertThat(response.price()).isEqualTo("100000000");
@@ -149,12 +154,12 @@ class OrderResultServiceTest {
         holdLong();
 
         SellMarketOrderAppResponse response = orderResultService.executeSellMarketOrder(
-                USER_ID, new SellMarketOrderAppRequest("0.1", "LONG", "SELL"));
+                USER_ID, new SellMarketOrderAppRequest(null, "0.1", "LONG", "SELL"));
 
-        verify(accountService).closePosition(USER_ID, new BigDecimal("0.1"), new BigDecimal("100000000"), null);
+        verify(accountService).closePosition(USER_ID, Market.BTC, new BigDecimal("0.1"), new BigDecimal("100000000"), null);
         OrderResult saved = savedResult();
         assertThat(saved.getOrderType()).isEqualTo(OrderResult.MARKET);
-        assertThat(saved.getBtcAmount()).isEqualByComparingTo("0.1");
+        assertThat(saved.getQuantity()).isEqualByComparingTo("0.1");
         assertThat(saved.getMargin()).isEqualByComparingTo("1000000");
         assertThat(saved.getRealizedProfit()).isEqualByComparingTo("100000");
         assertThat(response.price()).isEqualTo("100000000");
@@ -167,7 +172,7 @@ class OrderResultServiceTest {
         lenient().when(redisService.getData(CURRENT_PRICE_KEY)).thenReturn("1.0E8");
 
         BuyMarketOrderAppResponse response = orderResultService.executeBuyMarketOrder(
-                USER_ID, new BuyMarketOrderAppRequest("1000000", 10, "LONG", "BUY"));
+                USER_ID, new BuyMarketOrderAppRequest(null, "1000000", 10, "LONG", "BUY"));
 
         assertThat(response.price()).isEqualTo("100000000");
     }
@@ -177,20 +182,20 @@ class OrderResultServiceTest {
         lenient().when(redisService.getData(CURRENT_PRICE_KEY)).thenReturn(null);
 
         assertThatThrownBy(() -> orderResultService.executeBuyMarketOrder(
-                USER_ID, new BuyMarketOrderAppRequest("1000000", 10, "LONG", "BUY")))
+                USER_ID, new BuyMarketOrderAppRequest(null, "1000000", 10, "LONG", "BUY")))
                 .isInstanceOf(MockBitException.class)
                 .extracting("errorCode").isEqualTo(MockbitErrorCode.NOT_EXISTS_CURRENT_PRICE);
 
-        verify(accountService, never()).buyAtMarket(any(), any(), any(), anyInt(), any());
+        verify(accountService, never()).buyAtMarket(any(), any(Market.class), any(), any(), anyInt(), any());
     }
 
     @Test
     void 잔고_부족은_원래_에러_코드_그대로_전달한다() {
         doThrow(new MockBitException(MockbitErrorCode.NOT_ENOUGH_BALANCE))
-                .when(accountService).buyAtMarket(any(), any(), any(), anyInt(), any());
+                .when(accountService).buyAtMarket(any(), any(Market.class), any(), any(), anyInt(), any());
 
         assertThatThrownBy(() -> orderResultService.executeBuyMarketOrder(
-                USER_ID, new BuyMarketOrderAppRequest("1000000", 10, "LONG", "BUY")))
+                USER_ID, new BuyMarketOrderAppRequest(null, "1000000", 10, "LONG", "BUY")))
                 .isInstanceOf(MockBitException.class)
                 .extracting("errorCode").isEqualTo(MockbitErrorCode.NOT_ENOUGH_BALANCE);
 
@@ -202,9 +207,9 @@ class OrderResultServiceTest {
         holdLong();
 
         assertThatThrownBy(() -> orderResultService.executeSellMarketOrder(
-                USER_ID, new SellMarketOrderAppRequest("0.5", "LONG", "SELL")))
+                USER_ID, new SellMarketOrderAppRequest(null, "0.5", "LONG", "SELL")))
                 .isInstanceOf(MockBitException.class)
-                .extracting("errorCode").isEqualTo(MockbitErrorCode.NOT_ENOUGH_BTC);
+                .extracting("errorCode").isEqualTo(MockbitErrorCode.NOT_ENOUGH_QUANTITY);
     }
 
     @Test
@@ -213,36 +218,36 @@ class OrderResultServiceTest {
         pendingSell("0.07");
 
         assertThatThrownBy(() -> orderResultService.executeSellMarketOrder(
-                USER_ID, new SellMarketOrderAppRequest("0.05", "LONG", "SELL")))
+                USER_ID, new SellMarketOrderAppRequest(null, "0.05", "LONG", "SELL")))
                 .isInstanceOf(MockBitException.class)
-                .extracting("errorCode").isEqualTo(MockbitErrorCode.BTC_LOCKED_IN_ORDERS);
-        verify(accountService, never()).closePosition(any(), any(), any(), any());
+                .extracting("errorCode").isEqualTo(MockbitErrorCode.QUANTITY_LOCKED_IN_ORDERS);
+        verify(accountService, never()).closePosition(any(), any(Market.class), any(), any(), any());
 
-        orderResultService.executeSellMarketOrder(USER_ID, new SellMarketOrderAppRequest("0.03", "LONG", "SELL"));
-        verify(accountService).closePosition(USER_ID, new BigDecimal("0.03"), new BigDecimal("100000000"), null);
+        orderResultService.executeSellMarketOrder(USER_ID, new SellMarketOrderAppRequest(null, "0.03", "LONG", "SELL"));
+        verify(accountService).closePosition(USER_ID, Market.BTC, new BigDecimal("0.03"), new BigDecimal("100000000"), null);
     }
 
     @Test
     void 시장가_주문은_사용자_잠금을_잡고_처리한다() {
-        orderResultService.executeBuyMarketOrder(USER_ID, new BuyMarketOrderAppRequest("1000000", 10, "LONG", "BUY"));
+        orderResultService.executeBuyMarketOrder(USER_ID, new BuyMarketOrderAppRequest(null, "1000000", 10, "LONG", "BUY"));
 
-        verify(tradingLock).acquire(USER_ID);
+        verify(tradingLock).lockAccount(USER_ID);
     }
 
     @Test
     void 영_이하이거나_숫자가_아닌_수량은_거부한다() {
         assertThatThrownBy(() -> orderResultService.executeSellMarketOrder(
-                USER_ID, new SellMarketOrderAppRequest("-0.1", "LONG", "SELL")))
+                USER_ID, new SellMarketOrderAppRequest(null, "-0.1", "LONG", "SELL")))
                 .extracting("errorCode").isEqualTo(MockbitErrorCode.INVALID_ORDER_VALUE);
         assertThatThrownBy(() -> orderResultService.executeSellMarketOrder(
-                USER_ID, new SellMarketOrderAppRequest("abc", "LONG", "SELL")))
+                USER_ID, new SellMarketOrderAppRequest(null, "abc", "LONG", "SELL")))
                 .extracting("errorCode").isEqualTo(MockbitErrorCode.INVALID_ORDER_VALUE);
     }
 
     @Test
     void 매수_매도_구분이_비어_있으면_API의_구분을_쓴다() {
         BuyMarketOrderAppResponse response = orderResultService.executeBuyMarketOrder(
-                USER_ID, new BuyMarketOrderAppRequest("1000000", 10, "LONG", null));
+                USER_ID, new BuyMarketOrderAppRequest(null, "1000000", 10, "LONG", null));
 
         assertThat(response.sellOrBuy()).isEqualTo("BUY");
     }
@@ -256,14 +261,14 @@ class OrderResultServiceTest {
         assertThat(filled).isTrue();
         assertThat(limitOrderRepository.findAll()).isEmpty();
         verify(accountService).openReservedPosition(
-                USER_ID, new BigDecimal("1000000"), new BigDecimal("95000000"), 10, "LONG");
+                USER_ID, Market.BTC, new BigDecimal("1000000"), new BigDecimal("95000000"), 10, "LONG");
         verify(accountService, never()).reserveMargin(any(), any());
-        verify(accountService, never()).buyAtMarket(any(), any(), any(), anyInt(), any());
+        verify(accountService, never()).buyAtMarket(any(), any(Market.class), any(), any(), anyInt(), any());
 
         OrderResult saved = savedResult();
         assertThat(saved.getPrice()).isEqualTo("95000000");
         assertThat(saved.getOrderType()).isEqualTo(OrderResult.LIMIT);
-        assertThat(saved.getBtcAmount()).isEqualByComparingTo("0.10526316");
+        assertThat(saved.getQuantity()).isEqualByComparingTo("0.10526316");
         assertThat(saved.getMargin()).isEqualByComparingTo("1000000");
         assertThat(saved.getRealizedProfit()).isNull();
         verify(tradeNotifier).notifyAfterCommit(eq(USER_ID), eq(TradeNotifier.LIMIT_FILLED), anyString(), eq(saved));
@@ -277,7 +282,7 @@ class OrderResultServiceTest {
         boolean filled = orderResultService.fillLimitOrder(order);
 
         assertThat(filled).isFalse();
-        verify(accountService, never()).openReservedPosition(any(), any(), any(), anyInt(), any());
+        verify(accountService, never()).openReservedPosition(any(), any(Market.class), any(), any(), anyInt(), any());
         verify(orderResultRepository, never()).save(any());
         verifyNoInteractions(tradeNotifier);
     }
@@ -286,7 +291,7 @@ class OrderResultServiceTest {
     void 지정가_체결이_거부되면_주문은_미체결_목록에_그대로_남는다() {
         Order order = pendingBuy();
         doThrow(new MockBitException(MockbitErrorCode.ALREADY_IN_POSITION))
-                .when(accountService).openReservedPosition(any(), any(), any(), anyInt(), any());
+                .when(accountService).openReservedPosition(any(), any(Market.class), any(), any(), anyInt(), any());
 
         assertThatThrownBy(() -> orderResultService.fillLimitOrder(order))
                 .isInstanceOf(MockBitException.class);
@@ -333,7 +338,7 @@ class OrderResultServiceTest {
 
         orderResultService.fillLimitOrder(order);
 
-        verify(accountService).closePosition(USER_ID, new BigDecimal("0.1"), new BigDecimal("110000000"), "LONG");
+        verify(accountService).closePosition(USER_ID, Market.BTC, new BigDecimal("0.1"), new BigDecimal("110000000"), "LONG");
         OrderResult saved = savedResult();
         assertThat(saved.getOrderType()).isEqualTo(OrderResult.LIMIT);
         assertThat(saved.getMargin()).isEqualByComparingTo("1000000");

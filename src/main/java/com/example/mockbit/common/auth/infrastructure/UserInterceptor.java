@@ -30,6 +30,10 @@ public class UserInterceptor implements HandlerInterceptor {
             }
             request.setAttribute("loginUserId", userId);
         } catch (AuthenticationException e) {
+            // 끊긴 로그인은 화면이 다시 로그인하라고 안내할 수 있게 그대로 알린다.
+            if (e.getErrorCode() == MockbitErrorCode.LOGIN_SESSION_EXPIRED) {
+                throw e;
+            }
             throw new AuthenticationException(MockbitErrorCode.ONLY_FOR_MEMBER);
         }
 

@@ -2,6 +2,7 @@ package com.example.mockbit.account.domain.repository;
 
 import com.example.mockbit.account.domain.RealizedProfit;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -32,4 +33,8 @@ public interface RealizedProfitRepository extends JpaRepository<RealizedProfit, 
 
     /** 한 사용자의 실현 손익을 닫힌 순서대로 읽는다. */
     List<RealizedProfit> findByUserIdAndClosedAtGreaterThanEqualOrderByClosedAtAsc(Long userId, Instant from);
+
+    @Modifying
+    @Query("DELETE FROM RealizedProfit r WHERE r.userId = :userId")
+    int deleteByUserId(@Param("userId") Long userId);
 }

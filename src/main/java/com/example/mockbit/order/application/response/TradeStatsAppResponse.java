@@ -3,7 +3,7 @@ package com.example.mockbit.order.application.response;
 import java.util.List;
 
 /**
- * 거래 통계. 금액은 원 단위 정수 문자열이다.
+ * 거래 통계. 금액은 소수점 없는 정수 문자열이다.
  *
  * @param days  한국 시간 기준 오늘을 포함한 최근 N일
  * @param daily 오래된 날짜부터 하루도 빠짐없이 N개

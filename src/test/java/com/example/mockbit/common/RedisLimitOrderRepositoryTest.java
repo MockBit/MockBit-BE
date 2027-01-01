@@ -1,9 +1,10 @@
 package com.example.mockbit.common;
 
-import com.example.mockbit.common.infrastructure.redis.BtcPriceStore;
-import com.example.mockbit.common.infrastructure.redis.RedisService;
 import com.example.mockbit.common.exception.MockBitException;
 import com.example.mockbit.common.exception.MockbitErrorCode;
+import com.example.mockbit.common.infrastructure.redis.PriceStore;
+import com.example.mockbit.common.infrastructure.redis.RedisService;
+import com.example.mockbit.market.domain.Market;
 import com.example.mockbit.order.domain.Order;
 import com.example.mockbit.order.infrastructure.RedisLimitOrderRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -66,7 +67,7 @@ class RedisLimitOrderRepositoryTest {
 
     private Order order(String id, Long userId) {
         return Order.builder()
-                .id(id).userId(userId).price("95000000").btcPrice("100000000")
+                .id(id).userId(userId).price("95000000").marketPrice("100000000")
                 .orderPrice("1000000").leverage(10).position("LONG").sellOrBuy("BUY")
                 .build();
     }
@@ -113,19 +114,19 @@ class RedisLimitOrderRepositoryTest {
 
     @Test
     void 현재가는_문자열로_저장하고_숫자로_읽는다() {
-        BtcPriceStore btcPriceStore = new BtcPriceStore(redisService, "current-btc-price");
+        PriceStore priceStore = new PriceStore(redisService, java.time.Clock.systemUTC());
 
-        btcPriceStore.save(new BigDecimal("1.45123E+8"));
+        priceStore.save(Market.BTC, new BigDecimal("1.45123E+8"), java.time.Instant.now());
 
-        assertThat(values.get("current-btc-price")).isEqualTo("145123000");
-        assertThat(btcPriceStore.getCurrentPrice()).isEqualByComparingTo("145123000");
+        assertThat(values.get("current-price:BTC")).isEqualTo("145123000");
+        assertThat(priceStore.getCurrentPrice(Market.BTC)).isEqualByComparingTo("145123000");
     }
 
     @Test
     void 현재가가_없으면_예외를_던진다() {
-        BtcPriceStore btcPriceStore = new BtcPriceStore(redisService, "current-btc-price");
+        PriceStore priceStore = new PriceStore(redisService, java.time.Clock.systemUTC());
 
-        assertThatThrownBy(btcPriceStore::getCurrentPrice)
+        assertThatThrownBy(() -> priceStore.getCurrentPrice(Market.BTC))
                 .isInstanceOf(MockBitException.class)
                 .extracting("errorCode").isEqualTo(MockbitErrorCode.NOT_EXISTS_CURRENT_PRICE);
     }

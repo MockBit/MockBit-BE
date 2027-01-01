@@ -1,8 +1,11 @@
 package com.example.mockbit.order.domain;
 
 import com.example.mockbit.common.domain.BaseEntity;
+import com.example.mockbit.market.domain.Market;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -38,6 +41,11 @@ public class LimitOrderRecord extends BaseEntity {
     @Column(name = "user_id", nullable = false)
     private Long userId;
 
+    /** 종목. 종목 구분이 생기기 전 주문은 기본값(BTC)으로 채워진다. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "symbol", nullable = false, columnDefinition = "varchar(20) not null default 'BTC'")
+    private Market market;
+
     @Column(nullable = false, precision = 20, scale = 8)
     private BigDecimal limitPrice;
 
@@ -58,9 +66,9 @@ public class LimitOrderRecord extends BaseEntity {
     @Column(nullable = false, length = 10)
     private String sellOrBuy;
 
-    /** 매도 수량. 매도 주문에만 있다. */
-    @Column(precision = 18, scale = 8)
-    private BigDecimal btcAmount;
+    /** 매도 수량. 매도 주문에만 있다. 컬럼 이름은 종목 구분이 생기기 전의 것을 그대로 쓴다. */
+    @Column(name = "btc_amount", precision = 18, scale = 8)
+    private BigDecimal quantity;
 
     @Column(nullable = false)
     private Instant orderedAt;
@@ -73,13 +81,14 @@ public class LimitOrderRecord extends BaseEntity {
         LimitOrderRecord record = new LimitOrderRecord();
         record.legacyKey = legacyKey;
         record.userId = order.getUserId();
+        record.market = order.getMarket();
         record.limitPrice = new BigDecimal(order.getPrice());
-        record.priceAtOrder = decimalOrNull(order.getBtcPrice());
+        record.priceAtOrder = decimalOrNull(order.getMarketPrice());
         record.orderPrice = new BigDecimal(order.getOrderPrice());
         record.leverage = order.getLeverage();
         record.position = order.getPosition();
         record.sellOrBuy = order.getSellOrBuy();
-        record.btcAmount = decimalOrNull(order.getBtcAmount());
+        record.quantity = decimalOrNull(order.getQuantity());
         record.orderedAt = instantOrNow(order.getOrderedAt());
         return record;
     }
@@ -88,13 +97,14 @@ public class LimitOrderRecord extends BaseEntity {
         return Order.builder()
                 .id(String.valueOf(id))
                 .userId(userId)
+                .symbol(market.symbol())
                 .price(plain(limitPrice))
-                .btcPrice(priceAtOrder == null ? null : plain(priceAtOrder))
+                .marketPrice(priceAtOrder == null ? null : plain(priceAtOrder))
                 .orderPrice(plain(orderPrice))
                 .leverage(leverage)
                 .position(position)
                 .sellOrBuy(sellOrBuy)
-                .btcAmount(btcAmount == null ? null : btcAmount.setScale(8, RoundingMode.HALF_UP).toPlainString())
+                .quantity(quantity == null ? null : quantity.setScale(8, RoundingMode.HALF_UP).toPlainString())
                 .orderedAt(orderedAt.toString())
                 .build();
     }

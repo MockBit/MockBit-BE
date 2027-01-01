@@ -1,7 +1,6 @@
 package com.example.mockbit.account.presentation;
 
 import com.example.mockbit.account.application.AccountService;
-import com.example.mockbit.account.application.BtcService;
 import com.example.mockbit.account.application.PositionService;
 import com.example.mockbit.account.application.RechargeService;
 import com.example.mockbit.account.application.request.TakeProfitStopLossAppRequest;
@@ -10,6 +9,7 @@ import com.example.mockbit.account.application.response.RechargeAppResponse;
 import com.example.mockbit.account.application.response.RechargeStatusAppResponse;
 import com.example.mockbit.common.auth.Login;
 import com.example.mockbit.common.properties.CookieProperties;
+import com.example.mockbit.market.domain.Market;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -26,7 +26,6 @@ import java.util.Map;
 public class AccountController {
 
     private final AccountService accountService;
-    private final BtcService btcService;
     private final RechargeService rechargeService;
     private final PositionService positionService;
 
@@ -38,19 +37,15 @@ public class AccountController {
         return Map.of("balance", balance);
     }
 
-    @GetMapping("/btc")
-    public Map<String, Object> btcInfo(
-            @Login Long userId
-    ) {
-        String btc = btcService.getBtcBalanceByUserId(userId);
-        return Map.of("btc", btc, "sellableBtc", positionService.getSellableBtc(userId));
-    }
-
+    /**
+     * @param symbol 종목 기호. 없으면 기본 종목(BTC)
+     */
     @GetMapping("/position")
     public ResponseEntity<PositionAppResponse> position(
-            @Login Long userId
+            @Login Long userId,
+            @RequestParam(required = false) String symbol
     ) {
-        return ResponseEntity.ok(positionService.getPosition(userId));
+        return ResponseEntity.ok(positionService.getPosition(userId, Market.from(symbol)));
     }
 
     @PutMapping("/position/tp-sl")
@@ -59,23 +54,7 @@ public class AccountController {
             @RequestBody TakeProfitStopLossAppRequest request
     ) {
         return ResponseEntity.ok(positionService.changeTakeProfitAndStopLoss(
-                userId, request.takeProfitPrice(), request.stopLossPrice()));
-    }
-
-    @GetMapping("/avg-entry-price")
-    public Map<String, Object> avgEntryPriceInfo(
-            @Login Long userId
-    ) {
-        String avgEntryPrice = btcService.getAvgEntryPriceByUserId(userId);
-        return Map.of("avgEntryPrice", avgEntryPrice);
-    }
-
-    @GetMapping("/liquidation-price")
-    public Map<String, Object> liquidationPriceInfo(
-            @Login Long userId
-    ) {
-        String liquidationPrice = btcService.getLiquidationPriceByUserId(userId);
-        return Map.of("liquidationPrice", liquidationPrice);
+                userId, Market.from(request.symbol()), request.takeProfitPrice(), request.stopLossPrice()));
     }
 
     @GetMapping("/recharge")

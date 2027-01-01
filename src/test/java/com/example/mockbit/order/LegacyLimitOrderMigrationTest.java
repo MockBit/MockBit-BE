@@ -34,7 +34,7 @@ class LegacyLimitOrderMigrationTest {
 
     private Order redisOrder(String id) {
         return Order.builder()
-                .id(id).userId(1L).price("95000000").btcPrice("100000000").orderPrice("1000000")
+                .id(id).userId(1L).price("95000000").marketPrice("100000000").orderPrice("1000000")
                 .leverage(10).position("LONG").sellOrBuy("BUY").orderedAt("2026-12-30T00:30:00Z")
                 .build();
     }

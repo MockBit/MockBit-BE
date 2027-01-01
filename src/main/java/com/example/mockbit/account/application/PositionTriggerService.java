@@ -1,9 +1,10 @@
 package com.example.mockbit.account.application;
 
-import com.example.mockbit.account.domain.Btc;
 import com.example.mockbit.account.domain.ClosedPosition;
+import com.example.mockbit.account.domain.Position;
 import com.example.mockbit.account.domain.RealizedProfit;
 import com.example.mockbit.account.domain.repository.RealizedProfitRepository;
+import com.example.mockbit.market.domain.Market;
 import com.example.mockbit.order.application.PendingSellOrders;
 import com.example.mockbit.order.application.TradeNotifier;
 import com.example.mockbit.order.domain.OrderResult;
@@ -35,14 +36,14 @@ public class PositionTriggerService {
     /**
      * 강제 청산이 가장 먼저고, 그다음 손절, 익절 순이다. 해당 없으면 null.
      */
-    public static String triggerOf(Btc btc, BigDecimal currentPrice) {
-        if (btc.isLiquidationTriggered(currentPrice)) {
+    public static String triggerOf(Position position, BigDecimal currentPrice) {
+        if (position.isLiquidationTriggered(currentPrice)) {
             return OrderResult.LIQUIDATION;
         }
-        if (btc.isStopLossTriggered(currentPrice)) {
+        if (position.isStopLossTriggered(currentPrice)) {
             return OrderResult.STOP_LOSS;
         }
-        if (btc.isTakeProfitTriggered(currentPrice)) {
+        if (position.isTakeProfitTriggered(currentPrice)) {
             return OrderResult.TAKE_PROFIT;
         }
         return null;
@@ -54,30 +55,31 @@ public class PositionTriggerService {
      * @return 포지션을 닫았으면 true
      */
     @Transactional
-    public boolean closeIfTriggered(Long userId, BigDecimal currentPrice) {
-        TradingLock.LockedAccount locked = tradingLock.acquire(userId);
-        Btc btc = locked.btc();
-        String trigger = triggerOf(btc, currentPrice);
+    public boolean closeIfTriggered(Long userId, Market market, BigDecimal currentPrice) {
+        TradingLock.LockedAccount locked = tradingLock.acquire(userId, market);
+        Position position = locked.position();
+        String trigger = triggerOf(position, currentPrice);
         if (trigger == null) {
             return false;
         }
 
         boolean liquidation = OrderResult.LIQUIDATION.equals(trigger);
-        BigDecimal notional = btc.getBtcBalance().multiply(currentPrice).setScale(0, RoundingMode.HALF_UP);
+        BigDecimal notional = position.getQuantity().multiply(currentPrice).setScale(0, RoundingMode.HALF_UP);
         ClosedPosition closed = liquidation
-                ? btc.executeLiquidation(currentPrice)
-                : btc.reduce(btc.getBtcBalance(), currentPrice);
+                ? position.executeLiquidation(currentPrice)
+                : position.reduce(position.getQuantity(), currentPrice);
         locked.account().refundBalance(closed.settlement());
 
         Instant now = Instant.now();
         OrderResult result = new OrderResult(
                 userId,
+                market,
                 currentPrice.toPlainString(),
                 now.toString(),
                 currentPrice.toPlainString(),
                 notional.toPlainString(),
                 0,
-                closed.position(),
+                closed.side(),
                 "SELL"
         );
         result.recordClose(trigger, closed);
@@ -86,19 +88,19 @@ public class PositionTriggerService {
                 ? RealizedProfit.ofLiquidation(userId, closed, now)
                 : RealizedProfit.ofSell(userId, closed, now));
 
-        // 포지션이 없어졌으니 남은 지정가 매도 주문은 체결될 수 없다.
-        pendingSellOrders.cancelAll(userId);
+        // 포지션이 없어졌으니 이 종목에 남은 지정가 매도 주문은 체결될 수 없다.
+        pendingSellOrders.cancelAll(userId, market);
 
         tradeNotifier.notifyAfterCommit(userId, trigger, messageOf(trigger), result);
-        log.info("포지션이 닫혔습니다. - User: {}, Trigger: {}, Price: {}", userId, trigger, currentPrice.toPlainString());
+        log.info("포지션이 닫혔습니다. - User: {}, Market: {}, Trigger: {}, Price: {}", userId, market, trigger, currentPrice.toPlainString());
         return true;
     }
 
     private String messageOf(String trigger) {
         return switch (trigger) {
             case OrderResult.LIQUIDATION -> "포지션이 강제 청산되었습니다.";
-            case OrderResult.STOP_LOSS -> "손절가에 도달해 포지션을 정리했습니다.";
-            default -> "익절가에 도달해 포지션을 정리했습니다.";
+            case OrderResult.STOP_LOSS -> "손절가에 도달해 포지션을 종료했습니다.";
+            default -> "익절가에 도달해 포지션을 종료했습니다.";
         };
     }
 }

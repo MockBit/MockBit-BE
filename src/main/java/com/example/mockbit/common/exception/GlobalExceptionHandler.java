@@ -10,6 +10,9 @@ import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -34,6 +37,13 @@ public class GlobalExceptionHandler {
                 .body(ErrorResponse.of(e.getErrorCode()));
     }
 
+    @ExceptionHandler(ForbiddenException.class)
+    public ResponseEntity<ErrorResponse> forbiddenException(HttpServletRequest req, ForbiddenException e) {
+        log.warn("{} {} - {}", req.getMethod(), req.getRequestURI(), e.getMessage());
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(ErrorResponse.of(e.getErrorCode(), e.getMessage()));
+    }
+
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
     public ResponseEntity<ErrorResponse> noResourceException(HttpRequestMethodNotSupportedException e) {
         log.warn(e.getMessage(), e);
@@ -56,6 +66,36 @@ public class GlobalExceptionHandler {
             return ResponseEntity.badRequest()
                     .body(ErrorResponse.of(mockBitException.getErrorCode(), mockBitException.getMessage()));
         }
+        return ResponseEntity.badRequest()
+                .body(ErrorResponse.of(MockbitErrorCode.REQUEST_NOT_READABLE));
+    }
+
+    /**
+     * 올린 파일이 서버가 받는 한도를 넘었다.
+     */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ErrorResponse> maxUploadSizeExceededException(MaxUploadSizeExceededException e) {
+        log.warn(e.getMessage());
+        return ResponseEntity.badRequest()
+                .body(ErrorResponse.of(MockbitErrorCode.PROFILE_IMAGE_TOO_LARGE, "파일이 너무 큽니다."));
+    }
+
+    /**
+     * 파일 올리기 요청의 형식이 틀렸다.
+     */
+    @ExceptionHandler(MultipartException.class)
+    public ResponseEntity<ErrorResponse> multipartException(MultipartException e) {
+        log.warn(e.getMessage());
+        return ResponseEntity.badRequest()
+                .body(ErrorResponse.of(MockbitErrorCode.REQUEST_NOT_READABLE));
+    }
+
+    /**
+     * 주소나 질의 값의 형식이 틀렸다. 예: 숫자 자리에 글자.
+     */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ErrorResponse> methodArgumentTypeMismatchException(MethodArgumentTypeMismatchException e) {
+        log.warn(e.getMessage());
         return ResponseEntity.badRequest()
                 .body(ErrorResponse.of(MockbitErrorCode.REQUEST_NOT_READABLE));
     }

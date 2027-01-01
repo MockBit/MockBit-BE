@@ -4,10 +4,11 @@ import com.example.mockbit.order.domain.OrderResult;
 
 public record SellMarketOrderAppResponse(
         Long id,
+        String symbol,
         String price,
         Long userId,
         String orderedAt,
-        String btcPrice,
+        String marketPrice,
         String orderPrice,
         int leverage,
         String position,
@@ -17,6 +18,7 @@ public record SellMarketOrderAppResponse(
     public static SellMarketOrderAppResponse of(OrderResult orderResult) {
         return new SellMarketOrderAppResponse(
                 orderResult.getId(),
+                orderResult.getMarket().symbol(),
                 orderResult.getPrice(),
                 orderResult.getUserId(),
                 orderResult.getOrderedAt(),

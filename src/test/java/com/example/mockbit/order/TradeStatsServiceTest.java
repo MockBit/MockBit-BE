@@ -5,6 +5,7 @@ import com.example.mockbit.account.domain.RealizedProfit;
 import com.example.mockbit.account.domain.repository.RealizedProfitRepository;
 import com.example.mockbit.common.exception.MockBitException;
 import com.example.mockbit.common.exception.MockbitErrorCode;
+import com.example.mockbit.market.domain.Market;
 import com.example.mockbit.order.application.TradeStatsService;
 import com.example.mockbit.order.application.response.TradeStatsAppResponse;
 import org.junit.jupiter.api.BeforeEach;
@@ -44,13 +45,13 @@ class TradeStatsServiceTest {
     private RealizedProfit sell(String profit, String closedAt) {
         BigDecimal settlement = new BigDecimal("1000000").add(new BigDecimal(profit));
         return RealizedProfit.ofSell(USER_ID,
-                new ClosedPosition("LONG", new BigDecimal("0.1"), new BigDecimal("1000000"), settlement),
+                new ClosedPosition(Market.BTC, "LONG", new BigDecimal("0.1"), new BigDecimal("1000000"), settlement),
                 Instant.parse(closedAt));
     }
 
     private RealizedProfit liquidation(String closedAt) {
         return RealizedProfit.ofLiquidation(USER_ID,
-                new ClosedPosition("LONG", new BigDecimal("0.1"), new BigDecimal("1000000"), BigDecimal.ZERO),
+                new ClosedPosition(Market.BTC, "LONG", new BigDecimal("0.1"), new BigDecimal("1000000"), BigDecimal.ZERO),
                 Instant.parse(closedAt));
     }
 
