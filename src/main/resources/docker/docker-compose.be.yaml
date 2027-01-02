@@ -1,0 +1,134 @@
+# MockBit 백엔드와 백엔드가 쓰는 저장소(MySQL, Redis, Kafka).
+#
+# 값은 모두 같은 폴더의 .env에서 읽는다. .env.example을 .env로 복사해 채운 뒤
+#   docker compose pull be fe && docker compose up -d
+# 를 실행한다. .env의 COMPOSE_FILE이 이 파일과 docker-compose.fe.yaml을 한 프로젝트로 묶는다.
+#
+# 여기 있는 컨테이너는 포트를 밖으로 열지 않는다. 밖에서 들어오는 길은 프런트 컨테이너(80, 443)뿐이다.
+
+name: mockbit
+
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  mysql:
+    <<: *common
+    image: mysql:8.4
+    environment:
+      TZ: Asia/Seoul
+      MYSQL_DATABASE: ${MYSQL_DATABASE:?.env에 값이 없습니다}
+      MYSQL_USER: ${MYSQL_USER:?.env에 값이 없습니다}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?.env에 값이 없습니다}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?.env에 값이 없습니다}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      # 처음 뜰 때 잠깐 도는 준비용 서버는 네트워크를 닫고 있어서, 127.0.0.1로 물어야 진짜 서버가 뜬 뒤에 통과한다.
+      test: ["CMD-SHELL", "mysqladmin ping --host=127.0.0.1 --user=\"$$MYSQL_USER\" --password=\"$$MYSQL_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  redis:
+    <<: *common
+    image: redis:7.4-alpine
+    # 주문과 로그인 상태가 들어 있으므로 다시 떠도 남도록 파일에 적어 둔다.
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?.env에 값이 없습니다}", "--appendonly", "yes"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  kafka:
+    <<: *common
+    image: apache/kafka:4.3.2
+    environment:
+      # 브로커와 컨트롤러를 한 컨테이너에서 같이 돌린다 (KRaft, 노드 하나).
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      # 노드가 하나라 복제본도 하나다.
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # 데이터를 볼륨에 둔다. 클러스터 아이디는 그 데이터와 짝이므로 바꾸지 않는다.
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      CLUSTER_ID: ki50yp91ShqyYekx2Vn0Ew
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 9092"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  be:
+    <<: *common
+    image: ${BE_IMAGE:?.env에 값이 없습니다}:${BE_IMAGE_TAG:-latest}
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      TZ: Asia/Seoul
+      # 아래 값들이 jar 안의 application.yaml 값을 덮어쓴다.
+      SPRING_DATASOURCE_URL: ${DB_URL:?.env에 값이 없습니다}
+      SPRING_DATASOURCE_USERNAME: ${MYSQL_USER}
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD}
+      SPRING_DATA_REDIS_HOST: ${REDIS_HOST:?.env에 값이 없습니다}
+      SPRING_DATA_REDIS_PORT: ${REDIS_PORT:-6379}
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:?.env에 값이 없습니다}
+      SECURITY_JWT_TOKEN_SECRET_KEY: ${JWT_SECRET_KEY:?.env에 값이 없습니다}
+      # 화면과 API가 같은 주소를 쓰므로, 그 출처 하나만 받는다 (CORS, 웹소켓).
+      CORS_ALLOWED_ORIGINS: ${SITE_ORIGIN:?.env에 값이 없습니다}
+      # 로그인 쿠키. 도메인을 비우면 접속한 주소에만 걸린다.
+      COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      COOKIE_SAME_SITE: ${COOKIE_SAME_SITE:-Lax}
+      MOCKBIT_ADMIN_USERID: ${ADMIN_USERID:-}
+      MOCKBIT_ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      MOCKBIT_ADMIN_NICKNAME: ${ADMIN_NICKNAME:-}
+      MOCKBIT_MARKET_DATA_UPBIT_REST_URL: ${UPBIT_REST_URL:-https://api.upbit.com/v1}
+      MOCKBIT_MARKET_DATA_UPBIT_WEBSOCKET_URL: ${UPBIT_WEBSOCKET_URL:-wss://api.upbit.com/websocket/v1}
+    volumes:
+      # 사용자가 올린 프로필 사진 (/app/uploads/profile-images)
+      - be-uploads:/app/uploads
+    # JVM은 이 한도의 75%까지를 힙으로 쓴다 (Dockerfile의 MaxRAMPercentage).
+    mem_limit: 1536m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/api/trading/config > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+
+volumes:
+  mysql-data:
+  redis-data:
+  kafka-data:
+  be-uploads:

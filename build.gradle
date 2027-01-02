@@ -46,3 +46,8 @@ dependencies {
 tasks.named('test') {
 	useJUnitPlatform()
 }
+
+tasks.named('processResources') {
+	// 배포용 파일(Compose, .env)은 jar에 넣지 않는다.
+	exclude 'docker/**'
+}

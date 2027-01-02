@@ -10,7 +10,7 @@ public record CorsProperties(
 
     private static final String[] DEFAULT_ALLOWED_ORIGINS = {"http://localhost:3000"};
 
-    /** 웹소켓 연결을 받을 출처. 설정이 없으면 HTTP API의 CORS와 같은 기본값을 쓴다. */
+    /** HTTP API(CORS)와 웹소켓이 요청을 받을 출처. 설정이 없으면 로컬 개발 화면의 주소를 쓴다. */
     public String[] allowedOriginsOrDefault() {
         return allowedOrigins == null || allowedOrigins.length == 0 ? DEFAULT_ALLOWED_ORIGINS.clone() : allowedOrigins;
     }
