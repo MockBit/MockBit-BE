@@ -7,6 +7,8 @@ import com.example.mockbit.market.domain.CandleUnit;
 import com.example.mockbit.market.domain.Market;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -88,6 +90,46 @@ class UpbitCandleClientTest {
                 .andRespond(withSuccess("[]", MediaType.APPLICATION_JSON));
 
         assertThat(client.fetch(Market.BTC, CandleUnit.DAY, null, 200)).isEmpty();
+        server.verify();
+    }
+
+    @Test
+    void 주봉과_월봉은_주_단위_월_단위_주소로_조회한다() {
+        server.expect(requestTo(BASE_URL + "/candles/weeks?market=KRW-BTC&count=200"))
+                .andRespond(withSuccess("""
+                        [{"market":"KRW-BTC","candle_date_time_utc":"2026-12-28T00:00:00","candle_date_time_kst":"2026-12-28T09:00:00",
+                          "opening_price":66367000.0,"high_price":67250000.0,"low_price":63111000.0,"trade_price":63822000.0,
+                          "timestamp":1798875000000,"candle_acc_trade_price":1.0,"candle_acc_trade_volume":9120.5,
+                          "first_day_of_period":"2026-12-28"}]""", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(startsWith(BASE_URL + "/candles/months?")))
+                .andExpect(queryParam("market", "KRW-BTC"))
+                .andExpect(queryParam("count", "200"))
+                .andExpect(queryParam("to", "2026-12-01T00:00:00Z"))
+                .andRespond(withSuccess("[]", MediaType.APPLICATION_JSON));
+
+        List<Candle> weeks = client.fetch(Market.BTC, CandleUnit.WEEK, null, 200);
+        List<Candle> months = client.fetch(Market.BTC, CandleUnit.MONTH, Instant.parse("2026-12-01T00:00:00Z"), 200);
+
+        server.verify();
+        assertThat(weeks).hasSize(1);
+        assertThat(weeks.get(0).startedAt()).isEqualTo(Instant.parse("2026-12-28T00:00:00Z"));
+        assertThat(weeks.get(0).close().toPlainString()).isEqualTo("63822000");
+        assertThat(weeks.get(0).volume().toPlainString()).isEqualTo("9120.5");
+        assertThat(months).isEmpty();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "MINUTE_1, /candles/minutes/1", "MINUTE_3, /candles/minutes/3", "MINUTE_5, /candles/minutes/5",
+            "MINUTE_10, /candles/minutes/10", "MINUTE_15, /candles/minutes/15", "MINUTE_30, /candles/minutes/30",
+            "MINUTE_60, /candles/minutes/60", "MINUTE_240, /candles/minutes/240",
+            "DAY, /candles/days", "WEEK, /candles/weeks", "MONTH, /candles/months",
+    })
+    void 단위마다_업비트의_주소가_정해져_있다(CandleUnit unit, String path) {
+        server.expect(requestTo(BASE_URL + path + "?market=KRW-BTC&count=200"))
+                .andRespond(withSuccess("[]", MediaType.APPLICATION_JSON));
+
+        assertThat(client.fetch(Market.BTC, unit, null, 200)).isEmpty();
         server.verify();
     }
 

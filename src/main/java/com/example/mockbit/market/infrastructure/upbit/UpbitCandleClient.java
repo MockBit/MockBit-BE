@@ -121,8 +121,21 @@ public class UpbitCandleClient implements CandleSource {
         return matcher.find() && Integer.parseInt(matcher.group(1)) == 0;
     }
 
-    private String pathOf(CandleUnit unit) {
-        return unit == CandleUnit.DAY ? "/candles/days" : "/candles/minutes/" + unit.minutes();
+    /** 업비트가 그 단위의 캔들을 내주는 주소. 분봉은 업비트가 받는 분 단위(1, 3, 5, 10, 15, 30, 60, 240)만 있다. */
+    private static String pathOf(CandleUnit unit) {
+        return switch (unit) {
+            case MINUTE_1 -> "/candles/minutes/1";
+            case MINUTE_3 -> "/candles/minutes/3";
+            case MINUTE_5 -> "/candles/minutes/5";
+            case MINUTE_10 -> "/candles/minutes/10";
+            case MINUTE_15 -> "/candles/minutes/15";
+            case MINUTE_30 -> "/candles/minutes/30";
+            case MINUTE_60 -> "/candles/minutes/60";
+            case MINUTE_240 -> "/candles/minutes/240";
+            case DAY -> "/candles/days";
+            case WEEK -> "/candles/weeks";
+            case MONTH -> "/candles/months";
+        };
     }
 
     /** 업비트는 최근 것부터 주므로 오래된 것부터로 뒤집는다. 읽을 수 없는 캔들은 뺀다. */

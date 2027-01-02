@@ -53,7 +53,7 @@ public class CandleService {
 
     /**
      * @param symbol 종목 기호
-     * @param unit   캔들 단위(분). 일봉은 1440
+     * @param unit   캔들 단위. 분봉과 일봉은 분 단위 숫자(일봉은 1440), 주봉은 week, 월봉은 month
      * @param before 캔들 시작 시각(ms). 이보다 앞에서 시작한 캔들만 준다. 없으면 가장 최근 캔들부터다.
      * @param count  가져올 개수. 없으면 DEFAULT_COUNT, MAX_COUNT보다 크면 MAX_COUNT
      * @throws MockBitException 종목을 모르면 UNSUPPORTED_MARKET, 나머지 조건이 틀리면 INVALID_CANDLE_REQUEST
@@ -105,8 +105,7 @@ public class CandleService {
             throw new MockBitException(MockbitErrorCode.INVALID_CANDLE_REQUEST);
         }
         Instant time = Instant.ofEpochMilli(millis);
-        Instant start = unit.startOf(time);
-        Instant boundary = start.equals(time) ? time : start.plus(unit.duration());
+        Instant boundary = unit.startOf(time).equals(time) ? time : unit.startOfNext(time);
         return boundary.isAfter(now) ? null : boundary;
     }
 

@@ -18,13 +18,13 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -64,10 +64,14 @@ class CandleServiceTest {
                 throw failure;
             }
             int size = available == null ? count : Math.min(available, count);
-            Instant end = before == null ? unit.startOf(NOW).plus(unit.duration()) : before;
-            return IntStream.rangeClosed(1, size)
-                    .mapToObj(i -> candle(end.minus(unit.duration().multipliedBy(size - i + 1L))))
-                    .toList();
+            // before(없으면 진행 중인 캔들의 다음 캔들)보다 앞에서 시작한 캔들을 size개, 오래된 것부터 만든다.
+            LinkedList<Candle> candles = new LinkedList<>();
+            Instant start = before == null ? unit.startOfNext(NOW) : before;
+            for (int i = 0; i < size; i++) {
+                start = unit.startOf(start.minusMillis(1));
+                candles.addFirst(candle(start));
+            }
+            return candles;
         }
 
         private Candle candle(Instant startedAt) {
@@ -175,6 +179,59 @@ class CandleServiceTest {
 
         assertThat(source.requests).hasSize(1);
         assertThat(source.requests.get(0).before()).isEqualTo(Instant.parse("2027-01-01T10:15:00Z"));
+    }
+
+    @Test
+    void 주봉과_월봉도_오래된_것부터_돌려준다() {
+        // 지금은 2027-01-01(금) 13:27:52. 진행 중인 주봉은 12-28(월), 월봉은 01-01에 시작했다.
+        CandlesAppResponse weeks = service.getCandles("BTC", "week", null, "3");
+        CandlesAppResponse months = service.getCandles("BTC", "month", null, "3");
+
+        assertThat(weeks.unit()).isEqualTo("week");
+        assertThat(weeks.candles()).extracting(CandlesAppResponse.Item::timestamp).containsExactly(
+                Instant.parse("2026-12-14T00:00:00Z").toEpochMilli(),
+                Instant.parse("2026-12-21T00:00:00Z").toEpochMilli(),
+                Instant.parse("2026-12-28T00:00:00Z").toEpochMilli());
+        assertThat(months.unit()).isEqualTo("month");
+        assertThat(months.candles()).extracting(CandlesAppResponse.Item::timestamp).containsExactly(
+                Instant.parse("2026-11-01T00:00:00Z").toEpochMilli(),
+                Instant.parse("2026-12-01T00:00:00Z").toEpochMilli(),
+                Instant.parse("2027-01-01T00:00:00Z").toEpochMilli());
+        assertThat(source.requests).extracting(FakeSource.Request::unit)
+                .containsExactly(CandleUnit.WEEK, CandleUnit.MONTH);
+    }
+
+    @Test
+    void 주_중간의_before는_다음_월요일로_맞춘다() {
+        // 12-16(수)보다 앞에서 시작한 주봉에는 12-14(월) 캔들이 들어간다. 12-21(월)보다 앞에서 시작한 캔들과 같다.
+        service.getCandles("BTC", "week", millis("2026-12-16T05:00:00Z"), null);
+        service.getCandles("BTC", "week", millis("2026-12-21T00:00:00Z"), null);
+        service.getCandles("BTC", "week", millis("2026-12-20T23:59:59Z"), null);
+
+        assertThat(source.requests).hasSize(1);
+        assertThat(source.requests.get(0).before()).isEqualTo(Instant.parse("2026-12-21T00:00:00Z"));
+    }
+
+    @Test
+    void 달_중간의_before는_다음_달_1일로_맞춘다() {
+        // 2월은 다른 달보다 짧아도 3월 1일로 맞춰진다.
+        service.getCandles("BTC", "month", millis("2026-02-10T00:00:00Z"), null);
+        service.getCandles("BTC", "month", millis("2026-03-01T00:00:00Z"), null);
+        service.getCandles("BTC", "month", millis("2026-02-28T23:59:59Z"), null);
+
+        assertThat(source.requests).hasSize(1);
+        assertThat(source.requests.get(0).before()).isEqualTo(Instant.parse("2026-03-01T00:00:00Z"));
+    }
+
+    @Test
+    void 진행_중인_주나_달_안의_before는_가장_최근부터_조회하는_것과_같다() {
+        service.getCandles("BTC", "week", millis("2026-12-30T00:00:00Z"), null);
+        service.getCandles("BTC", "week", null, null);
+        service.getCandles("BTC", "month", millis("2027-01-01T00:00:01Z"), null);
+        service.getCandles("BTC", "month", null, null);
+
+        assertThat(source.requests).hasSize(2);
+        assertThat(source.requests).extracting(FakeSource.Request::before).containsOnlyNulls();
     }
 
     @Test

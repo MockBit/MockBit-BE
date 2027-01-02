@@ -12,7 +12,7 @@ import java.util.List;
 /**
  * 캔들 조회 결과.
  *
- * @param unit    캔들 단위(분). 일봉은 1440이다.
+ * @param unit    캔들 단위. 분봉과 일봉은 분 단위 숫자(일봉은 1440), 주봉은 week, 월봉은 month다.
  * @param hasMore 더 이전 캔들이 있을 수 있으면 true
  * @param candles 오래된 것부터 늘어놓은 캔들
  */
