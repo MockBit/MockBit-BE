@@ -19,6 +19,7 @@ import com.example.mockbit.community.domain.ReportTargetType;
 import com.example.mockbit.community.domain.Suspension;
 import com.example.mockbit.community.domain.SuspensionType;
 import com.example.mockbit.community.domain.repository.CommentRepository;
+import com.example.mockbit.community.domain.repository.PostImageRepository;
 import com.example.mockbit.community.domain.repository.PostRepository;
 import com.example.mockbit.community.domain.repository.ReportRepository;
 import com.example.mockbit.community.domain.repository.SuspensionRepository;
@@ -94,7 +95,7 @@ class ModerationServiceTest {
         entityManager = mock(EntityManager.class);
         Clock clock = Clock.fixed(NOW, ZoneId.of("Asia/Seoul"));
         ReportAssembler reportAssembler = new ReportAssembler(userReader, reportRepository, suspensionRepository,
-                mock(PostRepository.class), mock(CommentRepository.class), clock);
+                mock(PostRepository.class), mock(CommentRepository.class), mock(PostImageRepository.class), clock);
         service = new ModerationService(reportRepository, suspensionRepository, userReader, postService, commentService,
                 reportAssembler, clock, entityManager);
 

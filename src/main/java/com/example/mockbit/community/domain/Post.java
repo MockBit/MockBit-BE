@@ -43,16 +43,24 @@ public class Post extends BaseEntity {
     private long repostCount;
 
     public Post(Long authorId, String content) {
-        this.authorId = authorId;
-        this.content = validated(content);
+        this(authorId, content, false);
     }
 
     /**
-     * 앞뒤 공백을 뺀 내용이 1자 이상 MAX_CONTENT_LENGTH자 이하여야 한다.
+     * @param hasImages 사진이 붙는 글인지. 사진이 있으면 내용은 비어 있어도 된다.
      */
-    private static String validated(String content) {
+    public Post(Long authorId, String content, boolean hasImages) {
+        this.authorId = authorId;
+        this.content = normalized(content, hasImages);
+    }
+
+    /**
+     * 앞뒤 공백을 뺀 내용을 돌려준다. MAX_CONTENT_LENGTH자 이하여야 하고, 사진이 없는 글은 1자 이상이어야 한다.
+     * 사진만 있는 글의 내용은 빈 문자열이다.
+     */
+    public static String normalized(String content, boolean hasImages) {
         String trimmed = content == null ? "" : content.strip();
-        if (trimmed.isEmpty()) {
+        if (trimmed.isEmpty() && !hasImages) {
             throw new MockBitException(MockbitErrorCode.POST_CONTENT_EMPTY);
         }
         if (trimmed.length() > MAX_CONTENT_LENGTH) {

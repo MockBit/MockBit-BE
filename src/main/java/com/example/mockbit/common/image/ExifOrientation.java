@@ -1,12 +1,12 @@
-package com.example.mockbit.user.application;
+package com.example.mockbit.common.image;
 
 /**
  * JPEG 파일에 적힌 촬영 방향(EXIF Orientation, 1~8)을 읽는다.
  * 휴대폰 사진은 픽셀을 돌리지 않고 이 값만 적어 두는 경우가 많아, 다시 저장할 때 이 값대로 돌려 줘야 한다.
  */
-final class ExifOrientation {
+public final class ExifOrientation {
 
-    static final int NORMAL = 1;
+    public static final int NORMAL = 1;
 
     private static final int MARKER_APP1 = 0xE1;
     private static final int MARKER_START_OF_SCAN = 0xDA;
@@ -20,7 +20,7 @@ final class ExifOrientation {
     /**
      * @return 1~8. 값이 없거나 읽을 수 없으면 1(돌리지 않음)
      */
-    static int read(byte[] jpeg) {
+    public static int read(byte[] jpeg) {
         try {
             return find(jpeg);
         } catch (RuntimeException e) {

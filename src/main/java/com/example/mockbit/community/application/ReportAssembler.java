@@ -1,6 +1,7 @@
 package com.example.mockbit.community.application;
 
 import com.example.mockbit.community.application.response.PostAuthorAppResponse;
+import com.example.mockbit.community.application.response.PostImageAppResponse;
 import com.example.mockbit.community.application.response.ReportAppResponse;
 import com.example.mockbit.community.application.response.SuspensionAppResponse;
 import com.example.mockbit.community.domain.Comment;
@@ -9,6 +10,7 @@ import com.example.mockbit.community.domain.Report;
 import com.example.mockbit.community.domain.ReportTargetType;
 import com.example.mockbit.community.domain.Suspension;
 import com.example.mockbit.community.domain.repository.CommentRepository;
+import com.example.mockbit.community.domain.repository.PostImageRepository;
 import com.example.mockbit.community.domain.repository.PostRepository;
 import com.example.mockbit.community.domain.repository.ReportRepository;
 import com.example.mockbit.community.domain.repository.SuspensionRepository;
@@ -28,7 +30,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
- * 신고와 정지 기록에 관리자 화면이 검토에 쓰는 정보(관련 사용자, 받은 신고 수, 지금의 정지 상태, 대상이 아직 있는지)를 붙인다.
+ * 신고와 정지 기록에 관리자 화면이 검토에 쓰는 정보(관련 사용자, 받은 신고 수, 지금의 정지 상태, 대상이 아직 있는지, 신고된 글의 사진)를 붙인다.
  * 여러 건이어도 종류별로 한 번씩만 읽는다.
  */
 @Component
@@ -40,6 +42,7 @@ public class ReportAssembler {
     private final SuspensionRepository suspensionRepository;
     private final PostRepository postRepository;
     private final CommentRepository commentRepository;
+    private final PostImageRepository postImageRepository;
     private final Clock clock;
 
     public List<ReportAppResponse> assemble(List<Report> reports) {
@@ -96,6 +99,9 @@ public class ReportAssembler {
         Set<Long> existingCommentIds = existingIds(reports, ReportTargetType.COMMENT).isEmpty() ? Set.of()
                 : commentRepository.findAllById(existingIds(reports, ReportTargetType.COMMENT)).stream()
                         .map(Comment::getId).collect(Collectors.toSet());
+        // 사진은 글과 함께 지워지므로, 아직 있는 글의 지금 사진만 보여 줄 수 있다.
+        Map<Long, List<PostImageAppResponse>> postImages = existingPostIds.isEmpty() ? Map.of()
+                : PostImageAppResponse.byPost(postImageRepository.findByPostIds(existingPostIds));
 
         return reports.stream().map(report -> {
             Long targetUserId = report.getTargetUserId();
@@ -112,8 +118,12 @@ public class ReportAssembler {
                     ? histories.getOrDefault(targetUserId, List.of()).stream()
                             .map(suspension -> toResponse(suspension, users, now)).toList()
                     : null;
+            List<PostImageAppResponse> images = report.getTargetType() == ReportTargetType.POST
+                    ? postImages.getOrDefault(report.getTargetId(), List.of())
+                    : List.of();
             return ReportAppResponse.of(
                     report,
+                    images,
                     targetExists,
                     person(users, report.getReporterId()),
                     person(users, targetUserId),

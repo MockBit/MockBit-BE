@@ -7,7 +7,9 @@ import com.example.mockbit.community.application.request.PostCreateAppRequest;
 import com.example.mockbit.community.application.response.PostAppResponse;
 import com.example.mockbit.community.application.response.PostPageAppResponse;
 import com.example.mockbit.community.domain.Post;
+import com.example.mockbit.community.domain.PostImage;
 import com.example.mockbit.community.domain.Repost;
+import com.example.mockbit.community.domain.repository.PostImageRepository;
 import com.example.mockbit.community.domain.repository.PostRepository;
 import com.example.mockbit.community.domain.repository.RepostRepository;
 import com.example.mockbit.user.application.UserReader;
@@ -15,6 +17,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +33,7 @@ import java.util.stream.Collectors;
 public class PostService {
 
     private final PostRepository postRepository;
+    private final PostImageRepository postImageRepository;
     private final RepostRepository repostRepository;
     private final UserReader userReader;
     private final PostAssembler postAssembler;
@@ -39,6 +43,7 @@ public class PostService {
 
     public PostService(
             PostRepository postRepository,
+            PostImageRepository postImageRepository,
             RepostRepository repostRepository,
             UserReader userReader,
             PostAssembler postAssembler,
@@ -47,6 +52,7 @@ public class PostService {
             List<PostFeedReader> feedReaders
     ) {
         this.postRepository = postRepository;
+        this.postImageRepository = postImageRepository;
         this.repostRepository = repostRepository;
         this.userReader = userReader;
         this.postAssembler = postAssembler;
@@ -57,15 +63,47 @@ public class PostService {
 
     @Transactional
     public PostAppResponse write(Long userId, PostCreateAppRequest request) {
-        Post post = new Post(userId, request.content());
+        return save(new Post(userId, request.content()), List.of());
+    }
+
+    /**
+     * 사진이 붙은 글을 쓴다. 사진 파일은 부르는 쪽이 이미 저장소에 저장해 두었고, 여기서는 글과 함께 DB에 적는다.
+     *
+     * @param images 붙일 사진. 이 순서대로 보여 준다.
+     */
+    @Transactional
+    public PostAppResponse write(Long userId, String content, List<StoredPostImage> images) {
+        return save(new Post(userId, content, !images.isEmpty()), images);
+    }
+
+    /**
+     * 글을 쓸 수 있는 사용자인지 잠그지 않고 미리 확인한다. 사진을 저장하기 전에 쓴다.
+     * 글을 저장할 때는 사용자 행을 잠근 채 다시 확인한다.
+     */
+    @Transactional(readOnly = true)
+    public void requireWritable(Long userId) {
+        userReader.getMember(userId);
+        communityGuard.requireNotSuspended(userId);
+    }
+
+    private PostAppResponse save(Post post, List<StoredPostImage> images) {
+        Long userId = post.getAuthorId();
         userReader.getMemberForUpdate(userId);
         communityGuard.requireNotSuspended(userId);
         postRepository.save(post);
+        if (!images.isEmpty()) {
+            List<PostImage> rows = new ArrayList<>();
+            for (int order = 0; order < images.size(); order++) {
+                StoredPostImage image = images.get(order);
+                rows.add(new PostImage(post.getId(), order, image.fileName(), image.width(), image.height()));
+            }
+            postImageRepository.saveAll(rows);
+        }
         return postAssembler.assemble(post, userId);
     }
 
     /**
-     * 글쓴이만 지울 수 있다. 글에 달린 좋아요, 리포스트, 댓글도 함께 지운다.
+     * 글쓴이만 지울 수 있다. 글에 달린 좋아요, 리포스트, 댓글과 붙인 사진도 함께 지운다.
      */
     @Transactional
     public void delete(Long userId, Long postId) {

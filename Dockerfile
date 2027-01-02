@@ -22,7 +22,7 @@ COPY --from=layers --chown=10001:10001 /layers/dependencies/ ./
 COPY --from=layers --chown=10001:10001 /layers/spring-boot-loader/ ./
 COPY --from=layers --chown=10001:10001 /layers/snapshot-dependencies/ ./
 COPY --from=layers --chown=10001:10001 /layers/application/ ./
-# 프로필 사진을 두는 폴더. 볼륨을 붙이면 이 소유자가 그대로 넘어가 쓸 수 있다.
+# 프로필 사진과 글 사진을 두는 폴더. 볼륨을 붙이면 이 소유자가 그대로 넘어가 쓸 수 있다.
 COPY --from=layers --chown=10001:10001 /layers/uploads/ ./uploads/
 
 # root가 아닌 사용자로 실행한다.

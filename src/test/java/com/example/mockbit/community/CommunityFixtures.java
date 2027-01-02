@@ -3,6 +3,7 @@ package com.example.mockbit.community;
 import com.example.mockbit.community.domain.Comment;
 import com.example.mockbit.community.domain.Follow;
 import com.example.mockbit.community.domain.Post;
+import com.example.mockbit.community.domain.PostImage;
 import com.example.mockbit.community.domain.Report;
 import com.example.mockbit.community.domain.ReportReason;
 import com.example.mockbit.community.domain.Repost;
@@ -39,6 +40,18 @@ final class CommunityFixtures {
         ReflectionTestUtils.setField(post, "id", id);
         ReflectionTestUtils.setField(post, "createdAt", WRITTEN_AT);
         return post;
+    }
+
+    /** 사진만 있는 글 */
+    static Post imageOnlyPost(long id, long authorId) {
+        Post post = new Post(authorId, "", true);
+        ReflectionTestUtils.setField(post, "id", id);
+        ReflectionTestUtils.setField(post, "createdAt", WRITTEN_AT);
+        return post;
+    }
+
+    static PostImage postImage(long postId, int sortOrder, String fileName, int width, int height) {
+        return new PostImage(postId, sortOrder, fileName, width, height);
     }
 
     /**

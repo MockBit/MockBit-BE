@@ -11,15 +11,20 @@ import com.example.mockbit.community.application.PostAssembler;
 import com.example.mockbit.community.application.PostFeed;
 import com.example.mockbit.community.application.PostFeedReader;
 import com.example.mockbit.community.application.PostFeedScope;
+import com.example.mockbit.community.application.PostImageStorage;
 import com.example.mockbit.community.application.PostRemover;
 import com.example.mockbit.community.application.PostService;
 import com.example.mockbit.community.application.PostSort;
+import com.example.mockbit.community.application.StoredPostImage;
 import com.example.mockbit.community.application.request.PostCreateAppRequest;
 import com.example.mockbit.community.application.response.PostAppResponse;
+import com.example.mockbit.community.application.response.PostImageAppResponse;
 import com.example.mockbit.community.application.response.PostPageAppResponse;
 import com.example.mockbit.community.domain.Post;
+import com.example.mockbit.community.domain.PostImage;
 import com.example.mockbit.community.domain.repository.CommentLikeRepository;
 import com.example.mockbit.community.domain.repository.CommentRepository;
+import com.example.mockbit.community.domain.repository.PostImageRepository;
 import com.example.mockbit.community.domain.repository.PostLikeRepository;
 import com.example.mockbit.community.domain.repository.PostRepository;
 import com.example.mockbit.community.domain.repository.RepostRepository;
@@ -29,6 +34,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 import java.util.Map;
@@ -41,6 +47,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -58,6 +65,8 @@ class PostServiceTest {
     private RepostRepository repostRepository;
     private CommentRepository commentRepository;
     private CommentLikeRepository commentLikeRepository;
+    private PostImageRepository postImageRepository;
+    private PostImageStorage postImageStorage;
     private UserReader userReader;
     private CommunityGuard communityGuard;
     private PostFeedReader latestReader;
@@ -70,6 +79,8 @@ class PostServiceTest {
         repostRepository = mock(RepostRepository.class);
         commentRepository = mock(CommentRepository.class);
         commentLikeRepository = mock(CommentLikeRepository.class);
+        postImageRepository = mock(PostImageRepository.class);
+        postImageStorage = mock(PostImageStorage.class);
         userReader = mock(UserReader.class);
         communityGuard = mock(CommunityGuard.class);
         latestReader = mock(PostFeedReader.class);
@@ -80,9 +91,10 @@ class PostServiceTest {
     }
 
     private PostService postServiceWith(List<PostFeedReader> feedReaders) {
-        return new PostService(postRepository, repostRepository, userReader,
-                new PostAssembler(userReader, postLikeRepository, repostRepository, commentRepository),
-                new PostRemover(postRepository, postLikeRepository, repostRepository, commentRepository, commentLikeRepository),
+        return new PostService(postRepository, postImageRepository, repostRepository, userReader,
+                new PostAssembler(userReader, postLikeRepository, repostRepository, commentRepository, postImageRepository),
+                new PostRemover(postRepository, postLikeRepository, repostRepository, commentRepository, commentLikeRepository,
+                        postImageRepository, postImageStorage),
                 communityGuard, feedReaders);
     }
 
@@ -110,6 +122,99 @@ class PostServiceTest {
                 .extracting("errorCode").isEqualTo(MockbitErrorCode.POST_CONTENT_TOO_LONG);
 
         verifyNoInteractions(userReader, postRepository, communityGuard);
+    }
+
+    @Test
+    void 사진이_붙은_글은_글을_저장한_뒤에_사진을_보낸_순서대로_적는다() {
+        // 저장하면 번호가 붙는다.
+        when(postRepository.save(any(Post.class))).thenAnswer(invocation -> {
+            Post saved = invocation.getArgument(0);
+            ReflectionTestUtils.setField(saved, "id", 77L);
+            return saved;
+        });
+        when(postImageRepository.findByPostIds(List.of(77L))).thenReturn(List.of(
+                new PostImage(77L, 0, "a.jpg", 1600, 900), new PostImage(77L, 1, "b.png", 400, 400)));
+
+        PostAppResponse response = postService.write(USER_ID, " 차트 봐 주세요 ", List.of(
+                new StoredPostImage("a.jpg", 1600, 900), new StoredPostImage("b.png", 400, 400)));
+
+        InOrder order = inOrder(userReader, communityGuard, postRepository, postImageRepository);
+        order.verify(userReader).getMemberForUpdate(USER_ID);
+        order.verify(communityGuard).requireNotSuspended(USER_ID);
+        order.verify(postRepository).save(any(Post.class));
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<PostImage>> rows = ArgumentCaptor.forClass(List.class);
+        order.verify(postImageRepository).saveAll(rows.capture());
+        assertThat(rows.getValue()).extracting(PostImage::getPostId).containsExactly(77L, 77L);
+        assertThat(rows.getValue()).extracting(PostImage::getSortOrder).containsExactly(0, 1);
+        assertThat(rows.getValue()).extracting(PostImage::getFileName).containsExactly("a.jpg", "b.png");
+        assertThat(rows.getValue()).extracting(PostImage::getWidth).containsExactly(1600, 400);
+        assertThat(rows.getValue()).extracting(PostImage::getHeight).containsExactly(900, 400);
+        assertThat(response.content()).isEqualTo("차트 봐 주세요");
+        assertThat(response.images()).containsExactly(
+                new PostImageAppResponse("/api/post-images/a.jpg", 1600, 900),
+                new PostImageAppResponse("/api/post-images/b.png", 400, 400));
+    }
+
+    @Test
+    void 사진이_있으면_내용이_없어도_되고_사진이_없으면_내용이_있어야_한다() {
+        PostAppResponse response = postService.write(USER_ID, "  ", List.of(new StoredPostImage("a.jpg", 10, 10)));
+
+        assertThat(response.content()).isEmpty();
+        assertThatThrownBy(() -> postService.write(USER_ID, "  ", List.of()))
+                .extracting("errorCode").isEqualTo(MockbitErrorCode.POST_CONTENT_EMPTY);
+        assertThatThrownBy(() -> postService.write(USER_ID, "가".repeat(501), List.of(new StoredPostImage("a.jpg", 10, 10))))
+                .extracting("errorCode").isEqualTo(MockbitErrorCode.POST_CONTENT_TOO_LONG);
+    }
+
+    @Test
+    void 사진_없는_글은_사진을_적지_않고_응답의_사진은_빈_목록이다() {
+        PostAppResponse response = postService.write(USER_ID, new PostCreateAppRequest("글"));
+
+        assertThat(response.images()).isEmpty();
+        verify(postImageRepository, never()).saveAll(anyList());
+    }
+
+    @Test
+    void 글을_쓸_수_있는지는_사용자_행을_잠그지_않고_미리_확인한다() {
+        postService.requireWritable(USER_ID);
+
+        verify(userReader).getMember(USER_ID);
+        verify(communityGuard).requireNotSuspended(USER_ID);
+        verify(userReader, never()).getMemberForUpdate(any());
+
+        doThrow(new ForbiddenException(MockbitErrorCode.COMMUNITY_SUSPENDED))
+                .when(communityGuard).requireNotSuspended(USER_ID);
+        assertThatThrownBy(() -> postService.requireWritable(USER_ID)).isInstanceOf(ForbiddenException.class);
+    }
+
+    @Test
+    void 글을_지우면_사진_기록을_글보다_먼저_지우고_사진_파일도_지운다() {
+        Post mine = post(10, 1, "내 글");
+        when(postRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(mine));
+        when(postImageRepository.findFileNamesByPostId(10L)).thenReturn(List.of("a.jpg", "b.png"));
+
+        postService.delete(USER_ID, 10L);
+
+        InOrder order = inOrder(postImageRepository, postRepository, postImageStorage);
+        order.verify(postImageRepository).deleteByPostId(10L);
+        order.verify(postRepository).delete(mine);
+        order.verify(postImageStorage).deleteAll(List.of("a.jpg", "b.png"));
+    }
+
+    @Test
+    void 관리자가_지워도_사진_파일을_지우고_사진이_없는_글이면_저장소를_건드리지_않는다() {
+        when(postRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(post(10, 2, "밥의 글")));
+        when(postRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(post(11, 2, "사진 없는 글")));
+        when(postImageRepository.findFileNamesByPostId(10L)).thenReturn(List.of("a.jpg"));
+
+        postService.removeByAdmin(11L);
+        verifyNoInteractions(postImageStorage);
+        verify(postImageRepository, never()).deleteByPostId(any());
+
+        postService.removeByAdmin(10L);
+        verify(postImageRepository).deleteByPostId(10L);
+        verify(postImageStorage).deleteAll(List.of("a.jpg"));
     }
 
     @Test

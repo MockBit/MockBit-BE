@@ -1,9 +1,11 @@
 package com.example.mockbit.community;
 
 import com.example.mockbit.community.application.CommunityDataRemover;
+import com.example.mockbit.community.application.PostImageStorage;
 import com.example.mockbit.community.domain.repository.CommentLikeRepository;
 import com.example.mockbit.community.domain.repository.CommentRepository;
 import com.example.mockbit.community.domain.repository.FollowRepository;
+import com.example.mockbit.community.domain.repository.PostImageRepository;
 import com.example.mockbit.community.domain.repository.PostLikeRepository;
 import com.example.mockbit.community.domain.repository.PostRepository;
 import com.example.mockbit.community.domain.repository.ReportRepository;
@@ -23,6 +25,7 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class CommunityDataRemoverTest {
@@ -35,9 +38,32 @@ class CommunityDataRemoverTest {
     private final FollowRepository followRepository = mock(FollowRepository.class);
     private final ReportRepository reportRepository = mock(ReportRepository.class);
     private final SuspensionRepository suspensionRepository = mock(SuspensionRepository.class);
+    private final PostImageRepository postImageRepository = mock(PostImageRepository.class);
+    private final PostImageStorage postImageStorage = mock(PostImageStorage.class);
     private final CommunityDataRemover remover = new CommunityDataRemover(
             postRepository, postLikeRepository, repostRepository, commentRepository, commentLikeRepository,
-            followRepository, reportRepository, suspensionRepository);
+            followRepository, reportRepository, suspensionRepository, postImageRepository, postImageStorage);
+
+    @Test
+    void 쓴_글에_붙인_사진은_기록을_글보다_먼저_지우고_파일도_지운다() {
+        when(postImageRepository.findFileNamesByPostAuthorId(7L)).thenReturn(List.of("a.jpg", "b.png"));
+
+        remover.removeAllOf(7L);
+
+        InOrder order = inOrder(postImageRepository, postRepository);
+        order.verify(postImageRepository).findFileNamesByPostAuthorId(7L);
+        order.verify(postImageRepository).deleteByPostAuthorId(7L);
+        order.verify(postRepository).deleteByAuthorId(7L);
+        verify(postImageStorage).deleteAll(List.of("a.jpg", "b.png"));
+    }
+
+    @Test
+    void 붙인_사진이_없으면_사진_기록과_저장소를_건드리지_않는다() {
+        remover.removeAllOf(7L);
+
+        verify(postImageRepository, never()).deleteByPostAuthorId(any());
+        verifyNoInteractions(postImageStorage);
+    }
 
     @Test
     void 남의_글에_남긴_좋아요와_리포스트는_그_글의_수를_먼저_줄인_뒤에_지운다() {

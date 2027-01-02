@@ -9,6 +9,7 @@ import com.example.mockbit.community.application.ModerationService;
 import com.example.mockbit.community.application.PageQuery;
 import com.example.mockbit.community.application.request.ReportResolveAppRequest;
 import com.example.mockbit.community.application.response.PostAuthorAppResponse;
+import com.example.mockbit.community.application.response.PostImageAppResponse;
 import com.example.mockbit.community.application.response.ReportAppResponse;
 import com.example.mockbit.community.application.response.ReportPageAppResponse;
 import com.example.mockbit.community.application.response.SuspensionAppResponse;
@@ -82,6 +83,7 @@ class AdminCommunityControllerTest {
 
     private ReportAppResponse reportResponse(long id, String status, String decision, List<SuspensionAppResponse> history) {
         return new ReportAppResponse(id, status, "POST", 10L, 10L, "SPAM", "스팸·광고", "같은 광고를 계속 올려요", "광고입니다",
+                List.of(new PostImageAppResponse("/api/post-images/a.jpg", 1600, 900)),
                 true, "2026-12-31T03:00:00Z", new PostAuthorAppResponse(USER_ID, "앨리스", null),
                 new PostAuthorAppResponse(2L, "바비", null), 4, suspensionResponse(600, true), decision,
                 decision == null ? null : "2027-01-01T03:00:00Z",
@@ -140,6 +142,10 @@ class AdminCommunityControllerTest {
                 .andExpect(jsonPath("$.reports[0].reasonLabel").value("스팸·광고"))
                 .andExpect(jsonPath("$.reports[0].detail").value("같은 광고를 계속 올려요"))
                 .andExpect(jsonPath("$.reports[0].contentSnapshot").value("광고입니다"))
+                .andExpect(jsonPath("$.reports[0].images.length()").value(1))
+                .andExpect(jsonPath("$.reports[0].images[0].url").value("/api/post-images/a.jpg"))
+                .andExpect(jsonPath("$.reports[0].images[0].width").value(1600))
+                .andExpect(jsonPath("$.reports[0].images[0].height").value(900))
                 .andExpect(jsonPath("$.reports[0].targetExists").value(true))
                 .andExpect(jsonPath("$.reports[0].createdAt").value("2026-12-31T03:00:00Z"))
                 .andExpect(jsonPath("$.reports[0].reporter.nickname").value("앨리스"))

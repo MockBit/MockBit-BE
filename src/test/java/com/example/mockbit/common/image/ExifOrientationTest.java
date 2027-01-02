@@ -1,5 +1,6 @@
-package com.example.mockbit.user.application;
+package com.example.mockbit.common.image;
 
+import com.example.mockbit.user.application.ProfileImageTestFiles;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;

@@ -22,6 +22,9 @@ import java.util.stream.Collectors;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
+    /** 사진을 붙여 글을 쓰는 주소 */
+    private static final String POST_UPLOAD_PATH = "/api/community/posts";
+
     private static final String LOG_FORMAT = """
             \n\t{
                 "Request URI": "{} {}",
@@ -78,13 +81,17 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * 올린 파일이 서버가 받는 한도를 넘었다.
+     * 올린 파일이 서버가 받는 한도를 넘었다. 무엇을 올리던 요청인지에 따라 오류 코드를 고른다.
      */
     @ExceptionHandler(MaxUploadSizeExceededException.class)
-    public ResponseEntity<ErrorResponse> maxUploadSizeExceededException(MaxUploadSizeExceededException e) {
+    public ResponseEntity<ErrorResponse> maxUploadSizeExceededException(HttpServletRequest req, MaxUploadSizeExceededException e) {
         log.warn(e.getMessage());
+        String uri = req.getRequestURI();
+        MockbitErrorCode errorCode = uri != null && uri.startsWith(POST_UPLOAD_PATH)
+                ? MockbitErrorCode.POST_IMAGE_TOO_LARGE
+                : MockbitErrorCode.PROFILE_IMAGE_TOO_LARGE;
         return ResponseEntity.badRequest()
-                .body(ErrorResponse.of(MockbitErrorCode.PROFILE_IMAGE_TOO_LARGE, "파일이 너무 큽니다."));
+                .body(ErrorResponse.of(errorCode, "파일이 너무 큽니다."));
     }
 
     /**

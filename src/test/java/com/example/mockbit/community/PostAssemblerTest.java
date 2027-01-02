@@ -2,8 +2,10 @@ package com.example.mockbit.community;
 
 import com.example.mockbit.community.application.PostAssembler;
 import com.example.mockbit.community.application.response.PostAppResponse;
+import com.example.mockbit.community.application.response.PostImageAppResponse;
 import com.example.mockbit.community.domain.Post;
 import com.example.mockbit.community.domain.repository.CommentRepository;
+import com.example.mockbit.community.domain.repository.PostImageRepository;
 import com.example.mockbit.community.domain.repository.PostLikeRepository;
 import com.example.mockbit.community.domain.repository.RepostRepository;
 import com.example.mockbit.user.application.UserReader;
@@ -15,7 +17,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import static com.example.mockbit.community.CommunityFixtures.imageOnlyPost;
 import static com.example.mockbit.community.CommunityFixtures.post;
+import static com.example.mockbit.community.CommunityFixtures.postImage;
 import static com.example.mockbit.community.CommunityFixtures.user;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -31,6 +35,7 @@ class PostAssemblerTest {
     private PostLikeRepository postLikeRepository;
     private RepostRepository repostRepository;
     private CommentRepository commentRepository;
+    private PostImageRepository postImageRepository;
     private PostAssembler assembler;
 
     private final User alice = user(1, "앨리스");
@@ -42,7 +47,8 @@ class PostAssemblerTest {
         postLikeRepository = mock(PostLikeRepository.class);
         repostRepository = mock(RepostRepository.class);
         commentRepository = mock(CommentRepository.class);
-        assembler = new PostAssembler(userReader, postLikeRepository, repostRepository, commentRepository);
+        postImageRepository = mock(PostImageRepository.class);
+        assembler = new PostAssembler(userReader, postLikeRepository, repostRepository, commentRepository, postImageRepository);
         alice.changeProfileImage("0123456789abcdef0123456789abcdef.jpg");
         when(userReader.findAllByIds(Set.of(1L, 2L))).thenReturn(Map.of(1L, alice, 2L, bob));
     }
@@ -83,6 +89,24 @@ class PostAssemblerTest {
     }
 
     @Test
+    void 글마다_붙인_사진을_붙인_순서대로_싣고_사진이_없는_글은_빈_목록이다() {
+        when(postImageRepository.findByPostIds(List.of(10L, 11L, 12L))).thenReturn(List.of(
+                postImage(10, 0, "a.jpg", 1600, 900),
+                postImage(10, 1, "b.png", 300, 400),
+                postImage(12, 0, "c.jpg", 800, 800)));
+
+        List<PostAppResponse> responses = assembler.assemble(
+                List.of(post(10, 1, "사진 두 장"), post(11, 2, "글만"), imageOnlyPost(12, 1)), null);
+
+        assertThat(responses.get(0).images()).containsExactly(
+                new PostImageAppResponse("/api/post-images/a.jpg", 1600, 900),
+                new PostImageAppResponse("/api/post-images/b.png", 300, 400));
+        assertThat(responses.get(1).images()).isEmpty();
+        assertThat(responses.get(2).content()).isEmpty();
+        assertThat(responses.get(2).images()).containsExactly(new PostImageAppResponse("/api/post-images/c.jpg", 800, 800));
+    }
+
+    @Test
     void 글이_여러_개여도_글쓴이와_표시를_한_번씩만_읽는다() {
         assembler.assemble(List.of(post(10, 1, "a"), post(11, 2, "b"), post(12, 1, "c")), 2L);
 
@@ -90,6 +114,7 @@ class PostAssemblerTest {
         verify(postLikeRepository, times(1)).findLikedPostIds(any(), any());
         verify(repostRepository, times(1)).findRepostedPostIds(any(), any());
         verify(commentRepository, times(1)).countByPostIds(List.of(10L, 11L, 12L));
+        verify(postImageRepository, times(1)).findByPostIds(List.of(10L, 11L, 12L));
     }
 
     @Test
@@ -129,6 +154,6 @@ class PostAssemblerTest {
     void 글이_없으면_아무것도_읽지_않는다() {
         assertThat(assembler.assemble(List.of(), 1L)).isEmpty();
 
-        verifyNoInteractions(userReader, postLikeRepository, repostRepository, commentRepository);
+        verifyNoInteractions(userReader, postLikeRepository, repostRepository, commentRepository, postImageRepository);
     }
 }

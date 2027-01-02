@@ -9,10 +9,12 @@ import com.example.mockbit.community.application.CommunityProfileService;
 import com.example.mockbit.community.application.FollowService;
 import com.example.mockbit.community.application.PageQuery;
 import com.example.mockbit.community.application.PostFeed;
+import com.example.mockbit.community.application.PostImageService;
 import com.example.mockbit.community.application.PostReactionService;
 import com.example.mockbit.community.application.PostService;
 import com.example.mockbit.community.application.PostSort;
 import com.example.mockbit.community.application.request.PostCreateAppRequest;
+import com.example.mockbit.community.application.request.PostImageUpload;
 import com.example.mockbit.community.application.response.CommunityProfileAppResponse;
 import com.example.mockbit.community.application.response.CommunityUserAppResponse;
 import com.example.mockbit.community.application.response.CommunityUserPageAppResponse;
@@ -20,6 +22,7 @@ import com.example.mockbit.community.application.response.FollowAppResponse;
 import com.example.mockbit.community.application.response.LikeAppResponse;
 import com.example.mockbit.community.application.response.PostAppResponse;
 import com.example.mockbit.community.application.response.PostAuthorAppResponse;
+import com.example.mockbit.community.application.response.PostImageAppResponse;
 import com.example.mockbit.community.application.response.PostPageAppResponse;
 import com.example.mockbit.community.application.response.RepostAppResponse;
 import com.example.mockbit.community.presentation.CommunityUserController;
@@ -27,22 +30,28 @@ import com.example.mockbit.community.presentation.PostController;
 import com.example.mockbit.support.InMemoryLoginSessionStore;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.List;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -67,6 +76,9 @@ class CommunityControllerTest {
     private PostReactionService postReactionService;
 
     @MockBean
+    private PostImageService postImageService;
+
+    @MockBean
     private FollowService followService;
 
     @MockBean
@@ -77,7 +89,10 @@ class CommunityControllerTest {
     }
 
     private PostAppResponse postResponse(long id, boolean liked) {
-        return new PostAppResponse(id, "글 " + id, "2026-12-31T03:00:00Z",
+        return new PostAppResponse(id, "글 " + id,
+                List.of(new PostImageAppResponse("/api/post-images/a.jpg", 1600, 900),
+                        new PostImageAppResponse("/api/post-images/b.png", 300, 400)),
+                "2026-12-31T03:00:00Z",
                 new PostAuthorAppResponse(2L, "바비", "/api/profile-images/b.jpg"), 3, 1, 6, liked, false, false);
     }
 
@@ -90,6 +105,11 @@ class CommunityControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.posts[0].id").value(30))
                 .andExpect(jsonPath("$.posts[0].content").value("글 30"))
+                .andExpect(jsonPath("$.posts[0].images.length()").value(2))
+                .andExpect(jsonPath("$.posts[0].images[0].url").value("/api/post-images/a.jpg"))
+                .andExpect(jsonPath("$.posts[0].images[0].width").value(1600))
+                .andExpect(jsonPath("$.posts[0].images[0].height").value(900))
+                .andExpect(jsonPath("$.posts[0].images[1].url").value("/api/post-images/b.png"))
                 .andExpect(jsonPath("$.posts[0].createdAt").value("2026-12-31T03:00:00Z"))
                 .andExpect(jsonPath("$.posts[0].author.userId").value(2))
                 .andExpect(jsonPath("$.posts[0].author.nickname").value("바비"))
@@ -172,6 +192,68 @@ class CommunityControllerTest {
     }
 
     @Test
+    void 사진을_붙여_쓰면_내용과_사진을_보낸_순서대로_넘기고_201이다() throws Exception {
+        when(postImageService.writePost(eq(USER_ID), eq("차트 봐 주세요"), anyList())).thenReturn(postResponse(32, false));
+
+        mockMvc.perform(multipart("/api/community/posts")
+                        .file(new MockMultipartFile("images", "first.jpg", "image/jpeg", new byte[]{1, 2, 3}))
+                        .file(new MockMultipartFile("images", "second.png", "image/png", new byte[]{4, 5}))
+                        .param("content", "차트 봐 주세요")
+                        .cookie(loginCookie()))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(32))
+                .andExpect(jsonPath("$.images[0].url").value("/api/post-images/a.jpg"));
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<PostImageUpload>> uploads = ArgumentCaptor.forClass(List.class);
+        verify(postImageService).writePost(eq(USER_ID), eq("차트 봐 주세요"), uploads.capture());
+        assertThat(uploads.getValue()).extracting(PostImageUpload::size).containsExactly(3L, 2L);
+        assertThat(uploads.getValue().get(0).content().get()).containsExactly(1, 2, 3);
+        assertThat(uploads.getValue().get(1).content().get()).containsExactly(4, 5);
+        verifyNoInteractions(postService);
+    }
+
+    @Test
+    void 사진만_보내거나_사진_없이_폼으로_보내도_받는다() throws Exception {
+        when(postImageService.writePost(eq(USER_ID), any(), anyList())).thenReturn(postResponse(33, false));
+
+        mockMvc.perform(multipart("/api/community/posts")
+                        .file(new MockMultipartFile("images", "only.jpg", "image/jpeg", new byte[]{1}))
+                        .cookie(loginCookie()))
+                .andExpect(status().isCreated());
+        mockMvc.perform(multipart("/api/community/posts").param("content", "글만").cookie(loginCookie()))
+                .andExpect(status().isCreated());
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<PostImageUpload>> uploads = ArgumentCaptor.forClass(List.class);
+        verify(postImageService).writePost(eq(USER_ID), eq(null), uploads.capture());
+        assertThat(uploads.getValue()).hasSize(1);
+        verify(postImageService).writePost(USER_ID, "글만", List.of());
+    }
+
+    @Test
+    void 사진이_규칙에_맞지_않으면_이유를_알려_준다() throws Exception {
+        when(postImageService.writePost(eq(USER_ID), any(), anyList()))
+                .thenThrow(new MockBitException(MockbitErrorCode.POST_IMAGE_TOO_MANY, 4))
+                .thenThrow(new MockBitException(MockbitErrorCode.POST_IMAGE_TOO_LARGE, 5L))
+                .thenThrow(new MockBitException(MockbitErrorCode.POST_IMAGE_TYPE_NOT_SUPPORTED));
+        String[][] expected = {
+                {"POST_IMAGE_TOO_MANY", "사진은 4장까지 붙일 수 있습니다."},
+                {"POST_IMAGE_TOO_LARGE", "사진은 한 장에 5MB 이하만 올릴 수 있습니다."},
+                {"POST_IMAGE_TYPE_NOT_SUPPORTED", "사진은 JPEG, PNG, GIF 형식만 올릴 수 있습니다."},
+        };
+
+        for (String[] error : expected) {
+            mockMvc.perform(multipart("/api/community/posts")
+                            .file(new MockMultipartFile("images", "a.jpg", "image/jpeg", new byte[]{1}))
+                            .cookie(loginCookie()))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errorCode").value(error[0]))
+                    .andExpect(jsonPath("$.message").value(error[1]));
+        }
+    }
+
+    @Test
     void 내용이_규칙에_맞지_않으면_이유를_알려_준다() throws Exception {
         when(postService.write(USER_ID, new PostCreateAppRequest(null)))
                 .thenThrow(new MockBitException(MockbitErrorCode.POST_CONTENT_EMPTY));
@@ -221,6 +303,9 @@ class CommunityControllerTest {
     void 로그아웃_상태에서는_쓰기_지우기_좋아요_리포스트_팔로우가_모두_401이다() throws Exception {
         mockMvc.perform(post("/api/community/posts").contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"글\"}"))
                 .andExpect(status().isUnauthorized());
+        mockMvc.perform(multipart("/api/community/posts")
+                        .file(new MockMultipartFile("images", "a.jpg", "image/jpeg", new byte[]{1})).param("content", "글"))
+                .andExpect(status().isUnauthorized());
         mockMvc.perform(delete("/api/community/posts/30")).andExpect(status().isUnauthorized());
         mockMvc.perform(put("/api/community/posts/30/like")).andExpect(status().isUnauthorized());
         mockMvc.perform(delete("/api/community/posts/30/like")).andExpect(status().isUnauthorized());
@@ -231,7 +316,7 @@ class CommunityControllerTest {
         mockMvc.perform(put("/api/community/posts/30/like").cookie(new Cookie(authService.getTokenName(), "broken")))
                 .andExpect(status().isUnauthorized());
 
-        verifyNoInteractions(postService, postReactionService, followService);
+        verifyNoInteractions(postService, postImageService, postReactionService, followService);
     }
 
     @Test

@@ -116,7 +116,7 @@ services:
       MOCKBIT_MARKET_DATA_UPBIT_REST_URL: ${UPBIT_REST_URL:-https://api.upbit.com/v1}
       MOCKBIT_MARKET_DATA_UPBIT_WEBSOCKET_URL: ${UPBIT_WEBSOCKET_URL:-wss://api.upbit.com/websocket/v1}
     volumes:
-      # 사용자가 올린 프로필 사진 (/app/uploads/profile-images)
+      # 사용자가 올린 사진: 프로필 사진(/app/uploads/profile-images)과 커뮤니티 글 사진(/app/uploads/post-images)
       - be-uploads:/app/uploads
     # JVM은 이 한도의 75%까지를 힙으로 쓴다 (Dockerfile의 MaxRAMPercentage).
     mem_limit: 1536m

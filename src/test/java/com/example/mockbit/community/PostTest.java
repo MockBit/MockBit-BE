@@ -30,6 +30,18 @@ class PostTest {
     }
 
     @Test
+    void 사진이_붙는_글은_내용이_없어도_만들_수_있고_내용은_빈_문자열이다() {
+        for (String content : new String[]{null, "", "   ", "\n\t "}) {
+            assertThat(new Post(1L, content, true).getContent()).isEmpty();
+        }
+        assertThat(new Post(1L, "  차트  ", true).getContent()).isEqualTo("차트");
+        assertThatThrownBy(() -> new Post(1L, "가".repeat(501), true))
+                .extracting("errorCode").isEqualTo(MockbitErrorCode.POST_CONTENT_TOO_LONG);
+        assertThatThrownBy(() -> new Post(1L, " ", false))
+                .extracting("errorCode").isEqualTo(MockbitErrorCode.POST_CONTENT_EMPTY);
+    }
+
+    @Test
     void 내용은_500자까지다() {
         assertThat(new Post(1L, "가".repeat(500)).getContent()).hasSize(500);
         assertThat(new Post(1L, " " + "가".repeat(500) + " ").getContent()).hasSize(500);

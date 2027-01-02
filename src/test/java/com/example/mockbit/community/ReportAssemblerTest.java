@@ -2,6 +2,7 @@ package com.example.mockbit.community;
 
 import com.example.mockbit.community.application.ReportAssembler;
 import com.example.mockbit.community.application.response.PostAuthorAppResponse;
+import com.example.mockbit.community.application.response.PostImageAppResponse;
 import com.example.mockbit.community.application.response.ReportAppResponse;
 import com.example.mockbit.community.application.response.ReportReasonsAppResponse;
 import com.example.mockbit.community.application.response.SuspensionAppResponse;
@@ -11,6 +12,7 @@ import com.example.mockbit.community.domain.Report;
 import com.example.mockbit.community.domain.ReportDecision;
 import com.example.mockbit.community.domain.Suspension;
 import com.example.mockbit.community.domain.repository.CommentRepository;
+import com.example.mockbit.community.domain.repository.PostImageRepository;
 import com.example.mockbit.community.domain.repository.PostRepository;
 import com.example.mockbit.community.domain.repository.ReportRepository;
 import com.example.mockbit.community.domain.repository.SuspensionRepository;
@@ -33,6 +35,7 @@ import static com.example.mockbit.community.CommunityFixtures.comment;
 import static com.example.mockbit.community.CommunityFixtures.commentReport;
 import static com.example.mockbit.community.CommunityFixtures.permanentSuspension;
 import static com.example.mockbit.community.CommunityFixtures.post;
+import static com.example.mockbit.community.CommunityFixtures.postImage;
 import static com.example.mockbit.community.CommunityFixtures.postReport;
 import static com.example.mockbit.community.CommunityFixtures.temporarySuspension;
 import static com.example.mockbit.community.CommunityFixtures.user;
@@ -60,6 +63,7 @@ class ReportAssemblerTest {
     private SuspensionRepository suspensionRepository;
     private PostRepository postRepository;
     private CommentRepository commentRepository;
+    private PostImageRepository postImageRepository;
     private ReportAssembler assembler;
 
     private final Map<Long, User> users = new HashMap<>();
@@ -73,8 +77,9 @@ class ReportAssemblerTest {
         suspensionRepository = mock(SuspensionRepository.class);
         postRepository = mock(PostRepository.class);
         commentRepository = mock(CommentRepository.class);
+        postImageRepository = mock(PostImageRepository.class);
         assembler = new ReportAssembler(userReader, reportRepository, suspensionRepository, postRepository,
-                commentRepository, Clock.fixed(NOW, ZoneId.of("Asia/Seoul")));
+                commentRepository, postImageRepository, Clock.fixed(NOW, ZoneId.of("Asia/Seoul")));
 
         users.put(ALICE, user(ALICE, "앨리스"));
         users.put(BOB, user(BOB, "바비"));
@@ -172,10 +177,30 @@ class ReportAssemblerTest {
     }
 
     @Test
+    void 글_신고에는_아직_있는_글의_사진을_싣고_댓글_신고와_지워진_글에는_빈_목록을_싣는다() {
+        Report postExists = postReport(50, ALICE, bobsPost);
+        Report postGone = postReport(51, ALICE, post(11, BOB, "지워진 글"));
+        // 신고된 댓글의 번호가 사진이 있는 글의 번호와 같아도 사진을 싣지 않는다.
+        Report comment = commentReport(52, ALICE, comment(10, 20, BOB, null, "욕설"));
+        when(postRepository.findAllById(Set.of(10L, 11L))).thenReturn(List.of(bobsPost));
+        when(postImageRepository.findByPostIds(Set.of(10L))).thenReturn(List.of(
+                postImage(10, 0, "a.jpg", 1600, 900), postImage(10, 1, "b.png", 300, 400)));
+
+        List<ReportAppResponse> responses = assembler.assemble(List.of(postExists, postGone, comment));
+
+        assertThat(responses.get(0).images()).containsExactly(
+                new PostImageAppResponse("/api/post-images/a.jpg", 1600, 900),
+                new PostImageAppResponse("/api/post-images/b.png", 300, 400));
+        assertThat(responses.get(1).images()).isEmpty();
+        assertThat(responses.get(2).images()).isEmpty();
+        verify(postImageRepository, times(1)).findByPostIds(Set.of(10L));
+    }
+
+    @Test
     void 글이나_댓글_신고가_없으면_글과_댓글을_읽지_않는다() {
         assembler.assemble(List.of(userReport(54, ALICE, CAROL)));
 
-        verifyNoInteractions(postRepository, commentRepository);
+        verifyNoInteractions(postRepository, commentRepository, postImageRepository);
     }
 
     @Test

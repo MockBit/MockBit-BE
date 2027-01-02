@@ -1,8 +1,10 @@
 package com.example.mockbit.community.application;
 
+import com.example.mockbit.common.support.AfterCommit;
 import com.example.mockbit.community.domain.repository.CommentLikeRepository;
 import com.example.mockbit.community.domain.repository.CommentRepository;
 import com.example.mockbit.community.domain.repository.FollowRepository;
+import com.example.mockbit.community.domain.repository.PostImageRepository;
 import com.example.mockbit.community.domain.repository.PostLikeRepository;
 import com.example.mockbit.community.domain.repository.PostRepository;
 import com.example.mockbit.community.domain.repository.ReportRepository;
@@ -17,7 +19,7 @@ import java.util.List;
 import java.util.TreeSet;
 
 /**
- * 회원 탈퇴 때 한 사용자의 커뮤니티 활동(글, 댓글, 좋아요, 리포스트, 팔로우)과 신고·정지 기록을 모두 지운다.
+ * 회원 탈퇴 때 한 사용자의 커뮤니티 활동(글과 붙인 사진, 댓글, 좋아요, 리포스트, 팔로우)과 신고·정지 기록을 모두 지운다.
  * 부르는 쪽이 먼저 사용자 행을 잠가 두어야 한다.
  */
 @Service
@@ -33,6 +35,8 @@ public class CommunityDataRemover {
     private final FollowRepository followRepository;
     private final ReportRepository reportRepository;
     private final SuspensionRepository suspensionRepository;
+    private final PostImageRepository postImageRepository;
+    private final PostImageStorage postImageStorage;
 
     @Transactional
     public void removeAllOf(Long userId) {
@@ -56,11 +60,17 @@ public class CommunityDataRemover {
         postRepository.decreaseRepostCountsOfPostsRepostedBy(userId);
         repostRepository.deleteByUserId(userId);
 
-        // 이 사용자가 쓴 글과 거기에 달린 댓글·좋아요·리포스트
+        // 이 사용자가 쓴 글과 거기에 달린 댓글·좋아요·리포스트·사진
         commentLikeRepository.deleteByPostAuthorId(userId);
         commentRepository.deleteByPostAuthorId(userId);
         postLikeRepository.deleteByPostAuthorId(userId);
         repostRepository.deleteByPostAuthorId(userId);
+        List<String> imageFiles = postImageRepository.findFileNamesByPostAuthorId(userId);
+        if (!imageFiles.isEmpty()) {
+            postImageRepository.deleteByPostAuthorId(userId);
+            // 파일은 탈퇴가 확정된 뒤에 지운다.
+            AfterCommit.run(() -> postImageStorage.deleteAll(imageFiles));
+        }
         int posts = postRepository.deleteByAuthorId(userId);
 
         int follows = followRepository.deleteAllInvolving(userId);
